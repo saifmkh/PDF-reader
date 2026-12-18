@@ -1,5 +1,5 @@
 // Study Reader service worker: works offline, updates itself, and receives files from Android's Share menu.
-const V = 'sr-v2';
+const V = 'sr-v3';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',
   'vendor/pdf-lib.min.js', 'vendor/mammoth.browser.min.js', 'vendor/purify.min.js',
   'icons/icon-192.png', 'icons/icon-512.png'];
@@ -46,7 +46,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   if (req.mode === 'navigate') {
     // newest version when online, saved copy when offline
-    e.respondWith(fetch(req).then(r => {
+    e.respondWith(fetch(req.url, { cache: 'no-store', credentials: 'same-origin' }).then(r => {
       if (r.ok) { const c = r.clone(); caches.open(V).then(x => x.put('index.html', c)); }
       return r;
     }).catch(() => caches.match('index.html')));
