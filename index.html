@@ -148,10 +148,10 @@ body.focus #app{grid-template-rows:auto 1fr 0}
     <h2 id="openT">Open a file</h2>
     <div class="body">
       <div id="recentSec" hidden><div class="sec">Recent</div><ul class="recent" id="recentList" style="width:100%"></ul></div>
-      <div class="sec">Open</div>
-      <button class="btn" id="pickLocal">Choose files…</button>
+      <div class="sec">Open from</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="pickDrive">Google Drive</button><button class="btn" id="pickLocal">This tablet</button></div>
       <input id="localFile" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
-      <p class="note">The file picker also shows Google Drive. From the Drive app you can also Share a file straight to Study Reader.</p>
+      <p class="note">Google Drive opens PDFs, Google Docs and Word files as pages, and lets you replace the original when you save. You can also Share a file from the Drive app straight to Study Reader.</p>
     </div>
     <div class="row"><button class="btn" data-close>Close</button></div>
   </div>
@@ -256,7 +256,7 @@ async function openDoc(info){
   busy('Opening '+info.name+'…');
   try{
     const pdf=await pdfjsLib.getDocument({data:info.bytes.slice()}).promise;
-    const d={id:nextId++,key:'f:'+info.name+':'+info.bytes.length,kind:'pdf',viewOnly:!!info.viewOnly,name:info.name,size:info.bytes.length,bytes:info.bytes,pdf,driveId:info.driveId||null,parentId:info.parentId||null,canTrash:!!info.canTrash,marks:{},page:1,undo:[],redo:[],zoom:1,px:0,py:0};
+    const d={id:nextId++,key:'f:'+info.name+':'+info.bytes.length,kind:'pdf',viewOnly:!!info.viewOnly,name:info.name,size:info.bytes.length,bytes:info.bytes,pdf,drive:info.drive||null,marks:{},page:1,undo:[],redo:[],zoom:1,px:0,py:0};
     try{const s=JSON.parse(localStorage.getItem(storeKey(d))||'null');if(s){d.marks=s.marks||{};d.page=Math.min(Math.max(1,s.page||1),pdf.numPages);d.view=s.view||null;d.pendingView=true}}catch(e){}
     docs.push(d);switchTo(d);
   }catch(e){toast('Could not open '+info.name+': '+(e.message||'not a readable PDF'),5000)}
@@ -272,10 +272,10 @@ const filePut=(k,v)=>idbDo('files','readwrite',s=>s.put(v,k)).catch(()=>{});
 const fileDel=k=>idbDo('files','readwrite',s=>s.delete(k)).catch(()=>{});
 let recent=[];try{recent=JSON.parse(localStorage.getItem('sr:recent')||'[]')}catch(e){}
 function saveRecent(){try{localStorage.setItem('sr:recent',JSON.stringify(recent))}catch(e){}}
-function addRecent(name,bytes,kind){
+function addRecent(name,bytes,meta){
   const key='f:'+name+':'+bytes.length;
   recent=recent.filter(x=>x.key!==key);
-  recent.unshift({key,title:name,kind,size:bytes.length,t:Date.now()});
+  recent.unshift(Object.assign({key,title:name,size:bytes.length,t:Date.now()},meta));
   while(recent.length>15){const old=recent.pop();fileDel(old.key)}
   saveRecent();filePut(key,bytes.slice());renderRecents();
 }
@@ -285,7 +285,7 @@ function renderRecents(){
     for(const r of recent.slice(0,lim)){
       const li=document.createElement('li'),b=document.createElement('button'),t=document.createElement('b'),s=document.createElement('small');
       t.textContent=r.title;
-      s.textContent=[KLABEL[r.kind]||'PDF',(r.size/1048576).toFixed(1)+' MB',new Date(r.t).toLocaleDateString()].join(' · ');
+      s.textContent=[r.label||KLABEL[r.kind]||'PDF',r.drive?'Google Drive':'',(r.size/1048576).toFixed(1)+' MB',new Date(r.t).toLocaleDateString()].filter(Boolean).join(' · ');
       b.append(t,s);b.onclick=()=>openRecent(r);li.append(b);ul.append(li);
     }
   }
@@ -295,19 +295,114 @@ async function openRecent(r){
   closeSheet('openSheet');
   const o=docs.find(d=>d.key===r.key);if(o){switchTo(o);return}
   busy('Opening '+r.title+'…');const bytes=await fileGet(r.key);busy('');
-  if(!bytes){recent=recent.filter(x=>x!==r);saveRecent();renderRecents();toast(r.title+' is no longer stored here. Open it again from Drive.',5000);return}
-  await openBytes(r.title,new Uint8Array(bytes));
+  if(!bytes){recent=recent.filter(x=>x!==r);saveRecent();renderRecents();toast(r.title+' is no longer stored here. Open it again.',5000);return}
+  await openBytes(r.title,new Uint8Array(bytes),{kind:r.kind,viewOnly:r.viewOnly,label:r.label,drive:r.drive});
 }
-async function openBytes(name,bytes){
-  let ext=(name.match(/\.([a-z0-9]+)$/i)||[,''])[1].toLowerCase();
-  if(ext!=='pdf'&&ext!=='docx'){
-    if(bytes[0]===0x25&&bytes[1]===0x50&&bytes[2]===0x44&&bytes[3]===0x46){ext='pdf';name+='.pdf'}
-    else if(ext!=='doc'&&bytes[0]===0x50&&bytes[1]===0x4b){ext='docx';name+='.docx'}
+async function openBytes(name,bytes,opt){
+  opt=opt||{};
+  let kind=opt.kind;
+  if(!kind){
+    const ext=(name.match(/\.([a-z0-9]+)$/i)||[,''])[1].toLowerCase();
+    if(ext==='pdf'||ext==='docx')kind=ext;
+    else if(bytes[0]===0x25&&bytes[1]===0x50&&bytes[2]===0x44&&bytes[3]===0x46)kind='pdf';
+    else if(ext!=='doc'&&bytes[0]===0x50&&bytes[1]===0x4b)kind='docx';
     else{toast(name+': only PDF and Word (.docx) files can be opened. Old .doc files aren\'t supported.',6000);return}
   }
+  if(kind==='docx'){
+    // Word: show it as pages (converted by Google Drive once, then kept on this tablet)
+    const pvKey='pv:'+name+':'+bytes.length;
+    let pdf=await fileGet(pvKey);
+    if(!pdf&&signedIn()){
+      busy('Preparing print view of '+name+'…');
+      try{pdf=await wordToPdf(bytes);filePut(pvKey,pdf)}catch(e){toast('Print view isn\'t available ('+e.message+'). Showing the text instead.',6000)}
+      busy('');
+    }
+    if(pdf)return openBytes(name,new Uint8Array(pdf),{kind:'pdf',viewOnly:true,label:'Word',drive:opt.drive});
+    if(!opt.quiet)toast('Showing Word as text. Open it once through Google Drive (+ → Google Drive) to see it as pages.',6000);
+    const o=docs.find(d=>d.key==='f:'+name+':'+bytes.length);if(o){switchTo(o);return}
+    addRecent(name,bytes,{kind:'docx',drive:opt.drive||null});
+    return openDocx({name,bytes,drive:opt.drive});
+  }
   const o=docs.find(d=>d.key==='f:'+name+':'+bytes.length);if(o){switchTo(o);return}
-  addRecent(name,bytes,ext);
-  if(ext==='docx')await openDocx({name,bytes});else await openDoc({name,bytes});
+  addRecent(name,bytes,{kind:'pdf',viewOnly:!!opt.viewOnly,label:opt.label||'',drive:opt.drive||null});
+  await openDoc({name,bytes,viewOnly:opt.viewOnly,drive:opt.drive});
+}
+/* ---------- Google Drive (your own Google sign-in; the app only sees files you pick) ---------- */
+const G={clientId:'702261165382-cokj0594hpjcsgegkmam4cpm0kebe8kd.apps.googleusercontent.com',apiKey:'AIzaSyBSYF6YaUkGrAXPyUjBbY2fOGGRY6a3QJM',appId:'702261165382'};
+const GDOC='application/vnd.google-apps.document',DOCX='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const DAPI='https://www.googleapis.com/drive/v3/files/',UPL='https://www.googleapis.com/upload/drive/v3/files';
+let gTok=null,gExp=0,gLib=null;
+try{const s=JSON.parse(sessionStorage.getItem('sr:gtok')||'null');if(s&&s.exp>Date.now()+60000){gTok=s.t;gExp=s.exp}}catch(e){}
+const signedIn=()=>!!gTok&&gExp>Date.now()+60000;
+function gLibs(){return gLib||(gLib=Promise.all([
+  loadScript('https://accounts.google.com/gsi/client'),
+  loadScript('https://apis.google.com/js/api.js').then(()=>new Promise((res,rej)=>gapi.load('picker',{callback:res,onerror:rej})))
+]).catch(e=>{gLib=null;throw new Error('Google Drive could not load. Check the internet connection.')}))}
+async function getToken(){
+  if(signedIn())return gTok;
+  await gLibs();
+  return new Promise((res,rej)=>{
+    const c=google.accounts.oauth2.initTokenClient({client_id:G.clientId,scope:'https://www.googleapis.com/auth/drive.file',
+      callback:r=>{
+        if(r.error){rej(new Error(r.error_description||r.error));return}
+        gTok=r.access_token;gExp=Date.now()+(+r.expires_in||3600)*1000;
+        try{sessionStorage.setItem('sr:gtok',JSON.stringify({t:gTok,exp:gExp}))}catch(e){}
+        res(gTok);
+      },
+      error_callback:e=>rej(new Error(e&&e.type==='popup_closed'?'sign-in was closed':e&&e.type==='popup_failed_to_open'?'the sign-in window was blocked':'sign-in failed'))});
+    c.requestAccessToken({prompt:''});
+  });
+}
+async function gfetch(url,opt){
+  const t=await getToken();
+  const o=Object.assign({},opt);o.headers=Object.assign({},o.headers,{Authorization:'Bearer '+t});
+  const r=await fetch(url,o);
+  if(r.status===401){gTok=null;try{sessionStorage.removeItem('sr:gtok')}catch(e){}throw Object.assign(new Error('Google sign-in expired, try again'),{status:401})}
+  if(!r.ok){let m='';try{const j=await r.json();m=j.error&&j.error.message}catch(e){}throw Object.assign(new Error(m||'Drive error '+r.status),{status:r.status})}
+  return r;
+}
+function multipart(meta,bytes,type){return new Blob(['--srb\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(meta)+'\r\n--srb\r\nContent-Type: '+type+'\r\n\r\n',bytes,'\r\n--srb--'])}
+async function driveUpload(meta,bytes,type){
+  const r=await gfetch(UPL+'?uploadType=multipart&supportsAllDrives=true&fields=id,name',{method:'POST',headers:{'Content-Type':'multipart/related; boundary=srb'},body:multipart(meta,bytes,type)});
+  return r.json();
+}
+async function wordToPdf(bytes){
+  const tmp=await driveUpload({name:'Study Reader temp',mimeType:GDOC},bytes,DOCX);
+  try{const r=await gfetch(DAPI+tmp.id+'/export?mimeType=application/pdf');return new Uint8Array(await r.arrayBuffer())}
+  finally{gfetch(DAPI+tmp.id,{method:'DELETE'}).catch(()=>{})}
+}
+async function pickFromDrive(){
+  closeSheet('openSheet');
+  try{
+    busy('Connecting to Google Drive…');
+    await gLibs();const t=await getToken();busy('');
+    const view=new google.picker.DocsView(google.picker.ViewId.DOCS)
+      .setMimeTypes(['application/pdf',GDOC,DOCX].join(','))
+      .setIncludeFolders(true).setMode(google.picker.DocsViewMode.LIST);
+    const pk=new google.picker.PickerBuilder()
+      .addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).enableFeature(google.picker.Feature.SUPPORT_DRIVES)
+      .setOAuthToken(t).setDeveloperKey(G.apiKey).setAppId(G.appId).setOrigin(location.origin)
+      .setSize(Math.min(innerWidth-16,1051),Math.min(innerHeight-24,650))
+      .setCallback(async data=>{
+        if(data.action!==google.picker.Action.PICKED)return;
+        for(const f of data.docs)await openDriveFile(f);
+      }).build();
+    pk.setVisible(true);
+  }catch(e){busy('');toast('Google Drive: '+e.message,6000)}
+}
+async function openDriveFile(f){
+  const drive={id:f.id,parentId:f.parentId||null,mime:f.mimeType};
+  busy('Downloading '+f.name+'…');
+  try{
+    if(f.mimeType===GDOC){
+      const r=await gfetch(DAPI+f.id+'/export?mimeType=application/pdf');
+      const b=new Uint8Array(await r.arrayBuffer());busy('');
+      await openBytes(f.name,b,{kind:'pdf',viewOnly:true,label:'Google Doc',drive});return;
+    }
+    const r=await gfetch(DAPI+f.id+'?alt=media&supportsAllDrives=true');
+    const b=new Uint8Array(await r.arrayBuffer());busy('');
+    await openBytes(f.name,b,{kind:f.mimeType===DOCX?'docx':undefined,drive,quiet:true});
+  }catch(e){busy('');toast('Could not open '+f.name+': '+e.message,6000)}
 }
 let libP=null;
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('the Word reader could not load'));document.head.append(s)})}
@@ -319,7 +414,7 @@ async function openDocx(info){
     const u=info.bytes,ab=u.buffer.slice(u.byteOffset,u.byteOffset+u.byteLength);
     const r=await mammoth.convertToHtml({arrayBuffer:ab});
     const html=DOMPurify.sanitize(r.value,{FORBID_TAGS:['style','form','input','button','textarea','select'],FORBID_ATTR:['style','color','bgcolor']});
-    const d={id:nextId++,key:'f:'+info.name+':'+u.length,kind:'docx',viewOnly:true,name:info.name,size:u.length,html,scroll:0,marks:{},undo:[],redo:[]};
+    const d={id:nextId++,key:'f:'+info.name+':'+u.length,kind:'docx',viewOnly:true,drive:info.drive||null,name:info.name,size:u.length,html,scroll:0,marks:{},undo:[],redo:[]};
     docs.push(d);switchTo(d);
   }catch(e){toast('Could not open '+info.name+': '+(e.message||'unreadable file'),5000)}
   busy('');
@@ -657,7 +752,8 @@ $('localFile').addEventListener('change',async e=>{
   const fs=[...e.target.files];e.target.value='';closeSheet('openSheet');
   for(const f of fs){busy('Reading '+f.name+'…');const b=new Uint8Array(await f.arrayBuffer());busy('');await openBytes(f.name,b)}
 });
-function showOpen(){if(!recent.length){$('localFile').click();return}renderRecents();openSheet('openSheet')}
+function showOpen(){renderRecents();openSheet('openSheet');gLibs().catch(()=>{})}
+$('pickDrive').onclick=pickFromDrive;
 $('addTab').onclick=showOpen;$('emptyOpen').onclick=showOpen;
 /* files shared from other apps (Android Share menu → Study Reader) */
 async function takeShared(){
@@ -706,16 +802,53 @@ function showSave(){
   body.innerHTML=`<p class="note">${n} mark${n===1?'':'s'} on this PDF. Your marks are kept on this tablet automatically, so you can close it and carry on later.</p>
   <div class="sec">Name for the copy</div>
   <input class="field" id="copyName" autocomplete="off">
-  <button class="opt" id="optShare"><b>Save a copy…</b><small>Opens the Share menu: choose Save to Drive, or any app.</small></button>
+  <button class="opt" id="optGCopy"><b>Save a copy to Google Drive</b><small>${d.drive&&d.drive.parentId?'In the same folder as the original.':'In My Drive.'} The original stays as it is.</small></button>
+  <button class="opt" id="optReplace"><b>Replace the original in Google Drive</b><small>${canReplace(d)?'Overwrites the same file, so links and sharing stay. Drive keeps the old version under Manage versions.':'Only for PDFs opened through Google Drive in this app.'}</small></button>
+  <button class="opt" id="optShare"><b>Save a copy…</b><small>Opens the Share menu: choose any app or folder.</small></button>
   <button class="opt" id="optDl"><b>Download a copy</b><small>Saves the marked PDF in the tablet's Downloads.</small></button>`;
   $('copyName').value=copyName(d);
-  $('optShare').disabled=$('optDl').disabled=!n;
+  $('optShare').disabled=$('optDl').disabled=$('optGCopy').disabled=!n;
+  $('optReplace').disabled=!n||!canReplace(d);
   if(!n)body.insertAdjacentHTML('beforeend','<p class="note">Add a mark first: there is nothing new to save yet.</p>');
   $('optShare').onclick=()=>shareCopy(d);
+  $('optGCopy').onclick=()=>driveCopy(d);
+  $('optReplace').onclick=()=>replaceOrig(d);
   $('optDl').onclick=()=>downloadCopy(d);
-  openSheet('saveSheet');
+  openSheet('saveSheet');gLibs().catch(()=>{});
 }
 $('saveBtn').onclick=showSave;
+const canReplace=d=>!!(d.drive&&d.drive.mime==='application/pdf'&&!d.viewOnly);
+async function driveCopy(d){
+  const name=outName();
+  try{
+    await getToken();
+    const bytes=await built(d);busy('Saving to Google Drive…');
+    const meta={name,mimeType:'application/pdf'};
+    if(d.drive&&d.drive.parentId)meta.parents=[d.drive.parentId];
+    let where=meta.parents?'next to the original':'in My Drive';
+    try{await driveUpload(meta,bytes,'application/pdf')}
+    catch(e){if(meta.parents&&(e.status===403||e.status===404)){delete meta.parents;where='in My Drive';await driveUpload(meta,bytes,'application/pdf')}else throw e}
+    busy('');closeSheet('saveSheet');toast('Saved "'+name+'" '+where+'.',5000);
+  }catch(e){busy('');toast('Could not save to Drive: '+e.message,6000)}
+}
+async function replaceOrig(d){
+  const ok=await ask('Replace the original?','The marked PDF overwrites "'+d.name+'" in Google Drive. It stays the same file, so links and sharing keep working, and Drive keeps the previous version under Manage versions. The marks become part of the PDF, so you won\'t be able to erase them afterwards.','Replace',true);
+  if(!ok)return;
+  try{
+    await getToken();
+    const bytes=await built(d);busy('Replacing in Google Drive…');
+    await gfetch(UPL+'/'+d.drive.id+'?uploadType=media&supportsAllDrives=true&fields=id',{method:'PATCH',headers:{'Content-Type':'application/pdf'},body:bytes});
+    const oldKey=d.key;recent=recent.filter(x=>x.key!==oldKey);fileDel(oldKey);
+    try{localStorage.removeItem(storeKey(d))}catch(_){}
+    const pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
+    try{d.pdf.destroy()}catch(_){}
+    for(const k of [...pcache.keys()])if(k.startsWith(d.id+':'))pcache.delete(k);
+    Object.assign(d,{pdf,bytes,size:bytes.length,key:'f:'+d.name+':'+bytes.length,marks:{},undo:[],redo:[],pgs:{},vps:{}});
+    addRecent(d.name,bytes,{kind:'pdf',drive:d.drive});persist(d);pageCache=null;prep=null;
+    busy('');closeSheet('saveSheet');if(cur===d)renderPage(true);
+    toast('Replaced "'+d.name+'" in Google Drive.',5000);
+  }catch(e){busy('');toast('Could not replace it: '+e.message,6000)}
+}
 function outName(){let n=safeName($('copyName').value.trim());if(!/\.pdf$/i.test(n))n+='.pdf';return n}
 async function built(d){
   if(!prep||prep.d!==d)prep={d,promise:buildPdf(d)};

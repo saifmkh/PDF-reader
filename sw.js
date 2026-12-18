@@ -1,5 +1,5 @@
 // Study Reader service worker: works offline, updates itself, and receives files from Android's Share menu.
-const V = 'sr-v1';
+const V = 'sr-v2';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',
   'vendor/pdf-lib.min.js', 'vendor/mammoth.browser.min.js', 'vendor/purify.min.js',
   'icons/icon-192.png', 'icons/icon-512.png'];
