@@ -129,12 +129,27 @@ body.focus #app{grid-template-rows:auto 1fr 0}
 .btn[disabled]{opacity:.45}
 .sec{font-size:13px;font-weight:700;color:var(--mute);margin:14px 0 6px}
 .field{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
-#driveList{list-style:none;margin:8px 0 0;padding:0;border:1px solid var(--line);border-radius:12px;max-height:44dvh;overflow-y:auto}
+.note{color:var(--mute);font-size:13px}
+#driveSheet .card{width:min(820px,100%);height:92dvh}
+#driveSheet .top{padding:14px 20px 10px;border-bottom:1px solid var(--line)}
+#driveSheet .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+#driveSheet .hd h2{padding:0;flex:1}
+#dvTabs{display:flex;gap:6px;overflow-x:auto;margin-top:10px;scrollbar-width:none}
+#dvTabs button{flex:none;padding:0 16px;border-radius:22px;background:var(--bg);font-size:15px;font-weight:600}
+#dvTabs button[aria-pressed=true]{background:var(--acc);color:#fff}
+#dvPath{display:flex;align-items:center;overflow-x:auto;margin-top:6px;font-size:14px;color:var(--mute);scrollbar-width:none}
+#dvPath button{flex:none;padding:0 8px;font-weight:600;color:var(--acc)}
+#dvPath button[disabled]{color:var(--ink)}
+#driveList{list-style:none;margin:0;padding:0 8px;flex:1;overflow-y:auto;overscroll-behavior:contain}
 #driveList li{border-bottom:1px solid var(--line)}
-#driveList li:last-child{border:0}
-#driveList button{width:100%;text-align:left;padding:10px 14px;display:block;border-radius:0}
-#driveList b{display:block;font-weight:600;overflow-wrap:anywhere}
-#driveList small,.note{color:var(--mute);font-size:13px}
+#driveList button.row1{width:100%;text-align:left;padding:8px 12px;display:flex;align-items:center;gap:14px;min-height:68px}
+#driveList button.row1:active{background:var(--acc2)}
+#driveList .tx{flex:1}
+#driveList b{font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#driveList small{color:var(--mute);font-size:13px}
+.th{flex:none;width:42px;height:52px;border-radius:6px;border:1px solid var(--line);background:var(--bg);overflow:hidden;display:grid;place-items:center;font-size:11px;font-weight:800;color:var(--mute)}
+.th img{width:100%;height:100%;object-fit:cover;object-position:top}
+.th.pdf{color:var(--warn)}.th.dir{border:0;background:none;color:var(--acc)}.th.dir svg{width:34px;height:34px}
 .msg{padding:12px 14px;color:var(--mute);font-size:14px}
 .opt{display:block;width:100%;text-align:left;border:1px solid var(--line);padding:12px 14px;margin-top:8px}
 .opt b{display:block}
@@ -151,9 +166,21 @@ body.focus #app{grid-template-rows:auto 1fr 0}
       <div class="sec">Open from</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="pickDrive">Google Drive</button><button class="btn" id="pickLocal">This tablet</button></div>
       <input id="localFile" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
-      <p class="note">Google Drive opens PDFs, Google Docs and Word files as pages, and lets you replace the original when you save. You can also Share a file from the Drive app straight to Study Reader.</p>
+      <p class="note">Google Drive shows your PDFs, Google Docs and Word files as pages, and lets you replace the original when you save. You can also Share a file from the Drive app straight to Study Reader.</p>
     </div>
     <div class="row"><button class="btn" data-close>Close</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="driveSheet" role="dialog" aria-modal="true" aria-labelledby="driveT">
+  <div class="card">
+    <div class="top">
+      <div class="hd"><h2 id="driveT">Google Drive</h2><button class="btn" data-close>Close</button></div>
+      <input class="field" id="driveQ" type="search" placeholder="Search by file name" aria-label="Search Google Drive by file name" autocomplete="off">
+      <div id="dvTabs"></div>
+      <div id="dvPath" hidden></div>
+    </div>
+    <ul id="driveList"></ul>
   </div>
 </div>
 
@@ -327,26 +354,27 @@ async function openBytes(name,bytes,opt){
   addRecent(name,bytes,{kind:'pdf',viewOnly:!!opt.viewOnly,label:opt.label||'',drive:opt.drive||null});
   await openDoc({name,bytes,viewOnly:opt.viewOnly,drive:opt.drive});
 }
-/* ---------- Google Drive (your own Google sign-in; the app only sees files you pick) ---------- */
+/* ---------- Google Drive (your own Google sign-in; may read your Drive to list files, but may change only files you allow) ---------- */
 const G={clientId:'702261165382-cokj0594hpjcsgegkmam4cpm0kebe8kd.apps.googleusercontent.com',apiKey:'AIzaSyBSYF6YaUkGrAXPyUjBbY2fOGGRY6a3QJM',appId:'702261165382'};
 const GDOC='application/vnd.google-apps.document',DOCX='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const DAPI='https://www.googleapis.com/drive/v3/files/',UPL='https://www.googleapis.com/upload/drive/v3/files';
-let gTok=null,gExp=0,gLib=null;
-try{const s=JSON.parse(sessionStorage.getItem('sr:gtok')||'null');if(s&&s.exp>Date.now()+60000){gTok=s.t;gExp=s.exp}}catch(e){}
+const READ='https://www.googleapis.com/auth/drive.readonly',SCOPES='https://www.googleapis.com/auth/drive.file '+READ;
+let gTok=null,gExp=0,gLib=null,gRead=false;
+try{const s=JSON.parse(sessionStorage.getItem('sr:gtok2')||'null');if(s&&s.exp>Date.now()+60000){gTok=s.t;gExp=s.exp;gRead=!!s.read}}catch(e){}
 const signedIn=()=>!!gTok&&gExp>Date.now()+60000;
 function gLibs(){return gLib||(gLib=Promise.all([
   loadScript('https://accounts.google.com/gsi/client'),
   loadScript('https://apis.google.com/js/api.js').then(()=>new Promise((res,rej)=>gapi.load('picker',{callback:res,onerror:rej})))
 ]).catch(e=>{gLib=null;throw new Error('Google Drive could not load. Check the internet connection.')}))}
-async function getToken(){
-  if(signedIn())return gTok;
+async function getToken(needRead){
+  if(signedIn()&&(gRead||!needRead))return gTok;
   await gLibs();
   return new Promise((res,rej)=>{
-    const c=google.accounts.oauth2.initTokenClient({client_id:G.clientId,scope:'https://www.googleapis.com/auth/drive.file',
+    const c=google.accounts.oauth2.initTokenClient({client_id:G.clientId,scope:SCOPES,
       callback:r=>{
         if(r.error){rej(new Error(r.error_description||r.error));return}
-        gTok=r.access_token;gExp=Date.now()+(+r.expires_in||3600)*1000;
-        try{sessionStorage.setItem('sr:gtok',JSON.stringify({t:gTok,exp:gExp}))}catch(e){}
+        gTok=r.access_token;gExp=Date.now()+(+r.expires_in||3600)*1000;gRead=(' '+(r.scope||'')+' ').includes(' '+READ+' ');
+        try{sessionStorage.setItem('sr:gtok2',JSON.stringify({t:gTok,exp:gExp,read:gRead}))}catch(e){}
         res(gTok);
       },
       error_callback:e=>rej(new Error(e&&e.type==='popup_closed'?'sign-in was closed':e&&e.type==='popup_failed_to_open'?'the sign-in window was blocked':'sign-in failed'))});
@@ -357,7 +385,7 @@ async function gfetch(url,opt){
   const t=await getToken();
   const o=Object.assign({},opt);o.headers=Object.assign({},o.headers,{Authorization:'Bearer '+t});
   const r=await fetch(url,o);
-  if(r.status===401){gTok=null;try{sessionStorage.removeItem('sr:gtok')}catch(e){}throw Object.assign(new Error('Google sign-in expired, try again'),{status:401})}
+  if(r.status===401){gTok=null;try{sessionStorage.removeItem('sr:gtok2')}catch(e){}throw Object.assign(new Error('Google sign-in expired, try again'),{status:401})}
   if(!r.ok){let m='';try{const j=await r.json();m=j.error&&j.error.message}catch(e){}throw Object.assign(new Error(m||'Drive error '+r.status),{status:r.status})}
   return r;
 }
@@ -371,27 +399,115 @@ async function wordToPdf(bytes){
   try{const r=await gfetch(DAPI+tmp.id+'/export?mimeType=application/pdf');return new Uint8Array(await r.arrayBuffer())}
   finally{gfetch(DAPI+tmp.id,{method:'DELETE'}).catch(()=>{})}
 }
-async function pickFromDrive(){
-  closeSheet('openSheet');
-  try{
-    busy('Connecting to Google Drive…');
-    await gLibs();const t=await getToken();busy('');
-    const view=new google.picker.DocsView(google.picker.ViewId.DOCS)
-      .setMimeTypes(['application/pdf',GDOC,DOCX].join(','))
-      .setIncludeFolders(true).setMode(google.picker.DocsViewMode.LIST);
-    const pk=new google.picker.PickerBuilder()
-      .addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).enableFeature(google.picker.Feature.SUPPORT_DRIVES)
+/* Google's own picker: the fallback list, and the way to allow changes to one file */
+async function googlePicker(fileId){
+  await gLibs();const t=await getToken();
+  return new Promise(res=>{
+    const view=new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST);
+    if(fileId)view.setFileIds(fileId);
+    else view.setMimeTypes(['application/pdf',GDOC,DOCX].join(',')).setIncludeFolders(true);
+    const b=new google.picker.PickerBuilder().addView(view).enableFeature(google.picker.Feature.SUPPORT_DRIVES)
       .setOAuthToken(t).setDeveloperKey(G.apiKey).setAppId(G.appId).setOrigin(location.origin)
       .setSize(Math.min(innerWidth-16,1051),Math.min(innerHeight-24,650))
-      .setCallback(async data=>{
-        if(data.action!==google.picker.Action.PICKED)return;
-        for(const f of data.docs)await openDriveFile(f);
-      }).build();
-    pk.setVisible(true);
-  }catch(e){busy('');toast('Google Drive: '+e.message,6000)}
+      .setCallback(data=>{
+        if(data.action===google.picker.Action.PICKED)res(data.docs);
+        else if(data.action===google.picker.Action.CANCEL)res([]);
+      });
+    if(fileId)b.setTitle('Select this file to allow changes');else b.enableFeature(google.picker.Feature.MULTISELECT_ENABLED);
+    b.build().setVisible(true);
+  });
 }
+async function pickWithGoogle(){
+  closeSheet('driveSheet');
+  try{for(const f of await googlePicker())await openDriveFile(f)}catch(e){toast('Google Drive: '+e.message,6000)}
+}
+/* our own Drive list */
+const DIR='application/vnd.google-apps.folder',LINK='application/vnd.google-apps.shortcut';
+const DTABS=[['recent','Recent'],['my','My Drive'],['shared','Shared with me'],['starred','Starred']];
+let dv={tab:'recent',path:[]},dvSeq=0,dvNext=null,dvBusy=false;
+try{const s=JSON.parse(localStorage.getItem('sr:drive')||'null');if(s&&DTABS.some(t=>t[0]===s.tab)&&Array.isArray(s.path))dv=s}catch(e){}
+const dq=s=>s.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+function driveQuery(){
+  const q=$('driveQ').value.trim(),dir=dv.path[dv.path.length-1];
+  const kinds=(...m)=>'('+['application/pdf',GDOC,DOCX,...m].map(x=>"mimeType='"+x+"'").join(' or ')+')';
+  if(q)return {q:kinds(DIR)+" and trashed=false and name contains '"+dq(q)+"'",orderBy:'folder,viewedByMeTime desc'};
+  if(dir)return {q:kinds(DIR,LINK)+" and trashed=false and '"+dq(dir.id)+"' in parents",orderBy:'folder,name_natural'};
+  if(dv.tab==='my')return {q:kinds(DIR,LINK)+" and trashed=false and 'root' in parents",orderBy:'folder,name_natural'};
+  if(dv.tab==='shared')return {q:kinds(DIR)+' and trashed=false and sharedWithMe=true',orderBy:'sharedWithMeTime desc'};
+  if(dv.tab==='starred')return {q:kinds(DIR)+' and trashed=false and starred=true',orderBy:'folder,name_natural'};
+  return {q:kinds()+' and trashed=false',orderBy:'viewedByMeTime desc'};
+}
+function drawDriveHead(){
+  const q=$('driveQ').value.trim(),tabs=$('dvTabs'),path=$('dvPath');
+  tabs.innerHTML='';path.innerHTML='';
+  for(const [id,label] of DTABS){
+    const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',String(!q&&dv.tab===id));
+    b.onclick=()=>{$('driveQ').value='';dv={tab:id,path:[]};loadDrive()};tabs.append(b);
+  }
+  path.hidden=!!q||!dv.path.length;
+  const crumb=(name,n)=>{const b=document.createElement('button');b.textContent=name;b.disabled=n===dv.path.length;b.onclick=()=>{dv.path=dv.path.slice(0,n);loadDrive()};path.append(b)};
+  crumb(DTABS.find(t=>t[0]===dv.tab)[1],0);
+  dv.path.forEach((f,i)=>{path.append('›');crumb(f.name,i+1)});
+  path.scrollLeft=path.scrollWidth;
+}
+function driveMsg(text,...btns){
+  const li=document.createElement('li');li.className='msg';li.style.border='0';
+  const p=document.createElement('p');p.textContent=text;li.append(p);
+  for(const [label,fn,pri] of btns){const b=document.createElement('button');b.className='btn'+(pri?' pri':'');b.style.margin='0 8px 8px 0';b.textContent=label;b.onclick=fn;li.append(b)}
+  $('driveList').replaceChildren(li);
+}
+function driveRow(f){
+  if(f.mimeType===LINK){const s=f.shortcutDetails;if(!s||![DIR,GDOC,DOCX,'application/pdf'].includes(s.targetMimeType))return null;f={id:s.targetId,name:f.name,mimeType:s.targetMimeType,capabilities:{}}}
+  const dir=f.mimeType===DIR,li=document.createElement('li'),b=document.createElement('button'),th=document.createElement('span'),tx=document.createElement('span'),t=document.createElement('b'),s=document.createElement('small');
+  b.className='row1';tx.className='tx';th.className='th'+(dir?' dir':f.mimeType==='application/pdf'?' pdf':'');
+  const label=dir?'Folder':f.mimeType===GDOC?'Google Doc':f.mimeType===DOCX?'Word':'PDF';
+  if(dir)th.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>';
+  else{
+    const short=label==='Google Doc'?'DOC':label==='Word'?'W':'PDF';th.textContent=short;
+    if(/^https:\/\//.test(f.thumbnailLink||'')){const im=new Image();im.alt='';im.referrerPolicy='no-referrer';im.onload=()=>th.replaceChildren(im);im.src=f.thumbnailLink}
+  }
+  t.textContent=f.name||'Untitled';
+  const when=f.viewedByMeTime||f.modifiedTime;
+  s.textContent=[label,!dir&&f.size?(+f.size/1048576).toFixed(1)+' MB':'',!dir&&when?(f.viewedByMeTime?'opened ':'changed ')+new Date(when).toLocaleDateString():''].filter(Boolean).join(' · ');
+  tx.append(t,s);b.append(th,tx);li.append(b);
+  b.onclick=()=>{
+    if(dir){if($('driveQ').value.trim()){$('driveQ').value='';dv={tab:'my',path:[]}}dv.path=[...dv.path,{id:f.id,name:f.name}];loadDrive();return}
+    closeSheet('driveSheet');openDriveFile({id:f.id,name:f.name,mimeType:f.mimeType,parentId:f.parents&&f.parents[0],canEdit:f.capabilities&&f.capabilities.canEdit});
+  };
+  return li;
+}
+async function loadDrive(more){
+  if(more&&(dvBusy||!dvNext))return;
+  const seq=more?dvSeq:++dvSeq,list=$('driveList');
+  if(!more){dvNext=null;drawDriveHead();try{localStorage.setItem('sr:drive',JSON.stringify(dv))}catch(e){}driveMsg('Loading…');list.scrollTop=0}
+  dvBusy=true;
+  try{
+    await getToken(true);
+    if(seq!==dvSeq)return;
+    if(!gRead){driveMsg('To show your files here, Google needs to let Study Reader see your Drive. Sign in again and tick that box, or use Google\'s own file window.',['Sign in again',()=>loadDrive(),true],['Google\'s file window',pickWithGoogle]);return}
+    const p=new URLSearchParams({...driveQuery(),pageSize:'50',supportsAllDrives:'true',includeItemsFromAllDrives:'true',fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,viewedByMeTime,thumbnailLink,parents,capabilities/canEdit,shortcutDetails)'});
+    if(more)p.set('pageToken',dvNext);
+    const j=await (await gfetch(DAPI.slice(0,-1)+'?'+p)).json();
+    if(seq!==dvSeq)return;
+    dvNext=j.nextPageToken||null;
+    const rows=(j.files||[]).map(driveRow).filter(Boolean);
+    if(more)list.append(...rows);
+    else if(rows.length)list.replaceChildren(...rows);
+    else if(!dvNext)driveMsg($('driveQ').value.trim()?'No PDF, Google Doc, Word file or folder has that name.':'No PDFs, Google Docs or Word files here.');
+    else list.replaceChildren();
+  }catch(e){
+    if(seq!==dvSeq)return;
+    if(more){dvNext=null;toast('Could not load more: '+e.message,5000)}
+    else driveMsg('Could not show your Drive: '+e.message,['Try again',()=>loadDrive(),true],['Google\'s file window',pickWithGoogle]);
+  }finally{
+    if(seq===dvSeq){dvBusy=false;if(dvNext&&list.scrollHeight<=list.clientHeight+200)loadDrive(true)}
+  }
+}
+function showDrive(){closeSheet('openSheet');$('driveQ').value='';openSheet('driveSheet');loadDrive()}
+$('driveList').addEventListener('scroll',e=>{const l=e.target;if(l.scrollTop+l.clientHeight>l.scrollHeight-400)loadDrive(true)});
+let dqT;$('driveQ').addEventListener('input',()=>{clearTimeout(dqT);dqT=setTimeout(()=>loadDrive(),400)});
 async function openDriveFile(f){
-  const drive={id:f.id,parentId:f.parentId||null,mime:f.mimeType};
+  const drive={id:f.id,parentId:f.parentId||null,mime:f.mimeType,canEdit:f.canEdit};
   busy('Downloading '+f.name+'…');
   try{
     if(f.mimeType===GDOC){
@@ -753,7 +869,7 @@ $('localFile').addEventListener('change',async e=>{
   for(const f of fs){busy('Reading '+f.name+'…');const b=new Uint8Array(await f.arrayBuffer());busy('');await openBytes(f.name,b)}
 });
 function showOpen(){renderRecents();openSheet('openSheet');gLibs().catch(()=>{})}
-$('pickDrive').onclick=pickFromDrive;
+$('pickDrive').onclick=showDrive;
 $('addTab').onclick=showOpen;$('emptyOpen').onclick=showOpen;
 /* files shared from other apps (Android Share menu → Study Reader) */
 async function takeShared(){
@@ -803,7 +919,7 @@ function showSave(){
   <div class="sec">Name for the copy</div>
   <input class="field" id="copyName" autocomplete="off">
   <button class="opt" id="optGCopy"><b>Save a copy to Google Drive</b><small>${d.drive&&d.drive.parentId?'In the same folder as the original.':'In My Drive.'} The original stays as it is.</small></button>
-  <button class="opt" id="optReplace"><b>Replace the original in Google Drive</b><small>${canReplace(d)?'Overwrites the same file, so links and sharing stay. Drive keeps the old version under Manage versions.':'Only for PDFs opened through Google Drive in this app.'}</small></button>
+  <button class="opt" id="optReplace"><b>Replace the original in Google Drive</b><small>${canReplace(d)?'Overwrites the same file, so links and sharing stay. Drive keeps the old version under Manage versions.':d.drive&&d.drive.canEdit===false?'You can view this file but not change it.':'Only for PDFs opened through Google Drive in this app.'}</small></button>
   <button class="opt" id="optShare"><b>Save a copy…</b><small>Opens the Share menu: choose any app or folder.</small></button>
   <button class="opt" id="optDl"><b>Download a copy</b><small>Saves the marked PDF in the tablet's Downloads.</small></button>`;
   $('copyName').value=copyName(d);
@@ -817,7 +933,7 @@ function showSave(){
   openSheet('saveSheet');gLibs().catch(()=>{});
 }
 $('saveBtn').onclick=showSave;
-const canReplace=d=>!!(d.drive&&d.drive.mime==='application/pdf'&&!d.viewOnly);
+const canReplace=d=>!!(d.drive&&d.drive.mime==='application/pdf'&&d.drive.canEdit!==false&&!d.viewOnly);
 async function driveCopy(d){
   const name=outName();
   try{
@@ -837,7 +953,16 @@ async function replaceOrig(d){
   try{
     await getToken();
     const bytes=await built(d);busy('Replacing in Google Drive…');
-    await gfetch(UPL+'/'+d.drive.id+'?uploadType=media&supportsAllDrives=true&fields=id',{method:'PATCH',headers:{'Content-Type':'application/pdf'},body:bytes});
+    const put=()=>gfetch(UPL+'/'+d.drive.id+'?uploadType=media&supportsAllDrives=true&fields=id',{method:'PATCH',headers:{'Content-Type':'application/pdf'},body:bytes});
+    try{await put()}
+    catch(e){
+      // read access lists every file; changing one needs a one-time OK for that file in Google's window
+      if(e.status!==403&&e.status!==404)throw e;
+      busy('');toast('First time for this file: select it in Google\'s window to allow the change.',7000);
+      const ok=(await googlePicker(d.drive.id)).some(x=>x.id===d.drive.id);
+      if(!ok)throw new Error('the change was not allowed, so the original is untouched');
+      busy('Replacing in Google Drive…');await put();
+    }
     const oldKey=d.key;recent=recent.filter(x=>x.key!==oldKey);fileDel(oldKey);
     try{localStorage.removeItem(storeKey(d))}catch(_){}
     const pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
