@@ -46,7 +46,7 @@ header{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--
 <header>
   <div id="tabs" role="tablist" aria-label="Open PDFs"></div>
   <button id="nightBtn" aria-label="Reading mode: Normal"></button>
-  <button id="addTab" aria-label="Open a file">+</button>
+  <button id="addTab" aria-label="Home: open a file">+</button>
   <button id="saveBtn" disabled>Save</button>
 </header>
 
@@ -59,15 +59,19 @@ header{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--
 #empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;gap:16px}
 #empty h1{font-size:clamp(32px,5vw,48px);line-height:1.05;font-weight:800;margin:0}
 #empty p{margin:0 auto;color:var(--mute);max-width:34em}
-#empty .big{background:var(--acc);color:#fff;font-weight:700;padding:0 28px;min-height:56px;font-size:18px;justify-self:center}
 #busy{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--bar);border:1px solid var(--line);padding:8px 16px;border-radius:20px;font-size:14px;display:none}
 #docView{position:absolute;inset:0;overflow-y:auto;touch-action:pan-y;background:#fff;color:#1a1817;contain:paint;-webkit-user-select:text;user-select:text}
 body.night #docView{filter:invert(1) hue-rotate(180deg)}
-#empty{overflow-y:auto}
+#empty{overflow-y:auto;touch-action:pan-y;align-content:start;padding-top:clamp(24px,7vh,72px)}
+#empty .pick{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+#empty .pick .btn{min-height:56px;padding:0 28px;font-size:18px}
+#recentHome .sec{text-align:left;width:min(520px,100%);margin:8px auto 0}
+#addTab[aria-pressed=true]{background:var(--acc);color:#fff}
 .recent{list-style:none;margin:4px auto 0;padding:0;width:min(520px,100%);text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--bar)}
-.recent li{border-bottom:1px solid var(--line)}.recent li:last-child{border:0}
-.recent button{width:100%;text-align:left;padding:10px 14px;display:block;border-radius:0}
+.recent li{display:flex;align-items:center;border-bottom:1px solid var(--line)}.recent li:last-child{border:0}
+.recent button{flex:1;text-align:left;padding:10px 14px;display:block;border-radius:0}
 .recent b{display:block;font-weight:600;overflow-wrap:anywhere}.recent small{color:var(--mute);font-size:13px}
+.recent button.rm{flex:none;width:52px;min-height:52px;padding:0;text-align:center;font-size:22px;color:var(--mute)}
 #pageNo{font-size:14px;font-weight:600;padding:0 12px;font-variant-numeric:tabular-nums;color:var(--mute)}
 footer.ro .edit{display:none}
 </style>
@@ -76,8 +80,9 @@ footer.ro .edit{display:none}
   <div id="empty">
     <h1>Study Reader</h1>
     <p>PDFs and Word files, each in its own tab. Tip: in the Google Drive app, tap ⋮ on a file, then Send a copy or Share, and choose Study Reader.</p>
-    <button class="big" id="emptyOpen">Open a file</button>
-    <div id="recentEmptyWrap" hidden><div class="sec" style="text-align:left;width:min(520px,100%);margin:8px auto 0">Recent</div><ul class="recent" id="recentEmpty"></ul></div>
+    <div class="pick"><button class="btn pri" id="pickDrive">Google Drive</button><button class="btn" id="pickLocal">This tablet</button></div>
+    <input id="localFile" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
+    <div id="recentHome" hidden><div class="sec">Recent</div><ul class="recent" id="recentList"></ul></div>
   </div>
   <div id="docView" hidden></div>
   <div id="busy" role="status"></div>
@@ -157,20 +162,6 @@ body.focus #app{grid-template-rows:auto 1fr 0}
 .opt[disabled]{opacity:.45;cursor:default}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#1a1817;color:#fff;padding:12px 18px;border-radius:12px;font-size:15px;max-width:90vw;display:none;z-index:20}
 </style>
-
-<div class="sheet" id="openSheet" role="dialog" aria-modal="true" aria-labelledby="openT">
-  <div class="card">
-    <h2 id="openT">Open a file</h2>
-    <div class="body">
-      <div id="recentSec" hidden><div class="sec">Recent</div><ul class="recent" id="recentList" style="width:100%"></ul></div>
-      <div class="sec">Open from</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="pickDrive">Google Drive</button><button class="btn" id="pickLocal">This tablet</button></div>
-      <input id="localFile" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
-      <p class="note">Google Drive shows your PDFs, Google Docs and Word files as pages, and lets you replace the original when you save. You can also Share a file from the Drive app straight to Study Reader.</p>
-    </div>
-    <div class="row"><button class="btn" data-close>Close</button></div>
-  </div>
-</div>
 
 <div class="sheet" id="driveSheet" role="dialog" aria-modal="true" aria-labelledby="driveT">
   <div class="card">
@@ -307,19 +298,32 @@ function addRecent(name,bytes,meta){
   saveRecent();filePut(key,bytes.slice());renderRecents();
 }
 function renderRecents(){
-  for(const [id,lim] of [['recentList',15],['recentEmpty',6]]){
-    const ul=$(id);ul.innerHTML='';
-    for(const r of recent.slice(0,lim)){
-      const li=document.createElement('li'),b=document.createElement('button'),t=document.createElement('b'),s=document.createElement('small');
-      t.textContent=r.title;
-      s.textContent=[r.label||KLABEL[r.kind]||'PDF',r.drive?'Google Drive':'',(r.size/1048576).toFixed(1)+' MB',new Date(r.t).toLocaleDateString()].filter(Boolean).join(' · ');
-      b.append(t,s);b.onclick=()=>openRecent(r);li.append(b);ul.append(li);
-    }
+  const ul=$('recentList');ul.innerHTML='';
+  for(const r of recent){
+    const li=document.createElement('li'),b=document.createElement('button'),t=document.createElement('b'),s=document.createElement('small'),x=document.createElement('button');
+    t.textContent=r.title;
+    s.textContent=[r.label||KLABEL[r.kind]||'PDF',r.drive?'Google Drive':'',(r.size/1048576).toFixed(1)+' MB',new Date(r.t).toLocaleDateString()].filter(Boolean).join(' · ');
+    b.append(t,s);b.onclick=()=>openRecent(r);
+    x.className='rm';x.textContent='×';x.setAttribute('aria-label','Remove '+r.title+' from Recent');x.onclick=()=>removeRecent(r);
+    li.append(b,x);ul.append(li);
   }
-  $('recentSec').hidden=$('recentEmptyWrap').hidden=!recent.length;
+  $('recentHome').hidden=!recent.length;
+}
+/* the stored file, plus the page view made from a Word file (its key holds the Word file's size, so match by content size) */
+async function dropStored(r){
+  await idbDo('files','readwrite',s=>{
+    s.delete(r.key);s.delete('pv:'+r.title+':'+r.size);
+    const pre='pv:'+r.title+':';
+    s.openCursor(IDBKeyRange.bound(pre,pre+'\uffff')).onsuccess=e=>{const c=e.target.result;if(!c)return;if(c.value&&(c.value.length??c.value.byteLength)===r.size)c.delete();c.continue()};
+  });
+}
+async function removeRecent(r){
+  const ok=await ask('Remove from Recent?','"'+r.title+'" leaves this list and the copy saved inside Study Reader is deleted. The original file is not touched. Any marks you made are kept and come back if you open the same file again.','Remove',true);
+  if(!ok)return;
+  try{await dropStored(r)}catch(e){toast('Could not delete the saved copy: '+((e&&e.message)||'storage error'),5000);return}
+  recent=recent.filter(x=>x.key!==r.key);saveRecent();renderRecents();toast('Removed "'+r.title+'".');
 }
 async function openRecent(r){
-  closeSheet('openSheet');
   const o=docs.find(d=>d.key===r.key);if(o){switchTo(o);return}
   busy('Opening '+r.title+'…');const bytes=await fileGet(r.key);busy('');
   if(!bytes){recent=recent.filter(x=>x!==r);saveRecent();renderRecents();toast(r.title+' is no longer stored here. Open it again.',5000);return}
@@ -503,7 +507,7 @@ async function loadDrive(more){
     if(seq===dvSeq){dvBusy=false;if(dvNext&&list.scrollHeight<=list.clientHeight+200)loadDrive(true)}
   }
 }
-function showDrive(){closeSheet('openSheet');$('driveQ').value='';openSheet('driveSheet');loadDrive()}
+function showDrive(){$('driveQ').value='';openSheet('driveSheet');loadDrive()}
 $('driveList').addEventListener('scroll',e=>{const l=e.target;if(l.scrollTop+l.clientHeight>l.scrollHeight-400)loadDrive(true)});
 let dqT;$('driveQ').addEventListener('input',()=>{clearTimeout(dqT);dqT=setTimeout(()=>loadDrive(),400)});
 async function openDriveFile(f){
@@ -546,7 +550,7 @@ function drawTabs(){
   $('tabs').innerHTML=docs.map(d=>`<div class="tab${d===cur?' on':''}" role="tab" aria-selected="${d===cur}" data-id="${d.id}"><span>${esc(d.name.replace(/\.(pdf|docx)$/i,''))}</span><button data-close-tab="${d.id}" aria-label="Close ${esc(d.name)}">×</button></div>`).join('');
   const dx=!!cur&&cur.kind==='docx';
   $('saveBtn').disabled=!cur;$('saveBtn').hidden=!!cur&&cur.viewOnly;
-  $('empty').hidden=!!cur;$('wrap').hidden=!cur||dx;$('strip').hidden=!cur||dx;$('pageNo').hidden=!cur||dx;if(typeof updateChip==='function')updateChip();$('docView').hidden=!dx;
+  $('empty').hidden=!!cur;$('addTab').setAttribute('aria-pressed',String(!cur));$('wrap').hidden=!cur||dx;$('strip').hidden=!cur||dx;$('pageNo').hidden=!cur||dx;if(typeof updateChip==='function')updateChip();$('docView').hidden=!dx;
   $('toolbar').hidden=!cur||dx;$('toolbar').classList.toggle('ro',!!cur&&!!cur.viewOnly);
 }
 $('tabs').addEventListener('click',async e=>{
@@ -865,12 +869,17 @@ stage.addEventListener('contextmenu',e=>e.preventDefault());
 /* ---------- opening files ---------- */
 $('pickLocal').onclick=()=>$('localFile').click();
 $('localFile').addEventListener('change',async e=>{
-  const fs=[...e.target.files];e.target.value='';closeSheet('openSheet');
+  const fs=[...e.target.files];e.target.value='';
   for(const f of fs){busy('Reading '+f.name+'…');const b=new Uint8Array(await f.arrayBuffer());busy('');await openBytes(f.name,b)}
 });
-function showOpen(){renderRecents();openSheet('openSheet');gLibs().catch(()=>{})}
+/* home page: open from Drive or this tablet, and Recent. Open tabs stay in the top bar. */
+function goHome(){
+  if(cur&&cur.kind==='docx')cur.scroll=$('docView').scrollTop;
+  cur=null;renderGen++;ptrs.clear();mode=null;live=null;penActive=false;popOpen=false;shift(0,false);
+  drawToolbar();drawTabs();renderRecents();gLibs().catch(()=>{});
+}
 $('pickDrive').onclick=showDrive;
-$('addTab').onclick=showOpen;$('emptyOpen').onclick=showOpen;
+$('addTab').onclick=goHome;
 /* files shared from other apps (Android Share menu → Study Reader) */
 async function takeShared(){
   if(!/[?&]shared=/.test(location.search))return;
@@ -1018,7 +1027,7 @@ function setMode(m,announce){
 }
 $('nightBtn').onclick=()=>{setMode(ORDER[(ORDER.indexOf(pref.mode)+1)%3],true);savePref()};
 setMode(pref.mode);
-drawToolbar();drawTabs();renderRecents();takeShared();
+goHome();takeShared();
 }
 </script>
 </body>
