@@ -62,7 +62,10 @@ header{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--
 #busy{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--bar);border:1px solid var(--line);padding:8px 16px;border-radius:20px;font-size:14px;display:none}
 #docView{position:absolute;inset:0;overflow-y:auto;touch-action:pan-y;background:#fff;color:#1a1817;contain:paint;-webkit-user-select:text;user-select:text}
 body.night #docView{filter:invert(1) hue-rotate(180deg)}
-#empty{overflow-y:auto;touch-action:pan-y;align-content:start;padding-top:clamp(24px,7vh,72px)}
+#empty{display:flex;flex-direction:column;overflow-y:auto;touch-action:pan-y;padding-top:clamp(20px,5vh,56px)}
+#empty>*{flex:none}
+#empty>#recentHome{flex:1 1 0;min-height:220px;display:flex;flex-direction:column}
+#recentList{flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
 #empty .pick{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 #empty .pick .btn{min-height:56px;padding:0 28px;font-size:18px}
 #recentHome .sec{text-align:left;width:min(520px,100%);margin:8px auto 0}
@@ -290,15 +293,16 @@ const filePut=(k,v)=>idbDo('files','readwrite',s=>s.put(v,k)).catch(()=>{});
 const fileDel=k=>idbDo('files','readwrite',s=>s.delete(k)).catch(()=>{});
 let recent=[];try{recent=JSON.parse(localStorage.getItem('sr:recent')||'[]')}catch(e){}
 function saveRecent(){try{localStorage.setItem('sr:recent',JSON.stringify(recent))}catch(e){}}
+const RECENT_MAX=100;
 function addRecent(name,bytes,meta){
   const key='f:'+name+':'+bytes.length;
   recent=recent.filter(x=>x.key!==key);
   recent.unshift(Object.assign({key,title:name,size:bytes.length,t:Date.now()},meta));
-  while(recent.length>15){const old=recent.pop();fileDel(old.key)}
+  while(recent.length>RECENT_MAX){const old=recent.pop();fileDel(old.key)}
   saveRecent();filePut(key,bytes.slice());renderRecents();
 }
 function renderRecents(){
-  const ul=$('recentList');ul.innerHTML='';
+  const ul=$('recentList'),top=ul.scrollTop;ul.innerHTML='';
   for(const r of recent){
     const li=document.createElement('li'),b=document.createElement('button'),t=document.createElement('b'),s=document.createElement('small'),x=document.createElement('button');
     t.textContent=r.title;
@@ -307,7 +311,7 @@ function renderRecents(){
     x.className='rm';x.textContent='×';x.setAttribute('aria-label','Remove '+r.title+' from Recent');x.onclick=()=>removeRecent(r);
     li.append(b,x);ul.append(li);
   }
-  $('recentHome').hidden=!recent.length;
+  $('recentHome').hidden=!recent.length;ul.scrollTop=top;
 }
 /* the stored file, plus the page view made from a Word file (its key holds the Word file's size, so match by content size) */
 async function dropStored(r){
@@ -876,7 +880,7 @@ $('localFile').addEventListener('change',async e=>{
 function goHome(){
   if(cur&&cur.kind==='docx')cur.scroll=$('docView').scrollTop;
   cur=null;renderGen++;ptrs.clear();mode=null;live=null;penActive=false;popOpen=false;shift(0,false);
-  drawToolbar();drawTabs();renderRecents();gLibs().catch(()=>{});
+  drawToolbar();drawTabs();renderRecents();$('recentList').scrollTop=0;gLibs().catch(()=>{});
 }
 $('pickDrive').onclick=showDrive;
 $('addTab').onclick=goHome;
@@ -889,6 +893,8 @@ async function takeShared(){
   if(!items.length){toast('Nothing arrived from the share. Try again.',4000);return}
   for(const it of items)await openBytes(it.name||'Shared file',new Uint8Array(it.bytes));
 }
+/* ask Chrome not to clear the stored files when the tablet runs low on space */
+try{navigator.storage.persist().catch(()=>{})}catch(e){}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 /* ---------- building the marked-up PDF ---------- */
