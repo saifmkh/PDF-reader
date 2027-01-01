@@ -79,7 +79,7 @@ body.night #docView{filter:invert(1) hue-rotate(180deg)}
 footer.ro .edit{display:none}
 </style>
 <main id="stage">
-  <div id="strip"><canvas class="nb" id="nbPrev" hidden></canvas><div id="wrap" hidden><canvas id="pdfc"></canvas><canvas id="inkc"></canvas></div><canvas class="nb" id="nbNext" hidden></canvas></div>
+  <div id="strip"><canvas class="nb" id="nbPrev" hidden></canvas><div id="wrap" hidden><canvas id="pdfc"></canvas><canvas id="inkc"></canvas><div id="hits"></div></div><canvas class="nb" id="nbNext" hidden></canvas></div>
   <div id="empty">
     <h1>Study Reader</h1>
     <p>PDFs and Word files, each in its own tab. Tip: in the Google Drive app, tap ⋮ on a file, then Send a copy or Share, and choose Study Reader.</p>
@@ -90,6 +90,22 @@ footer.ro .edit{display:none}
   <div id="docView" hidden></div>
   <div id="busy" role="status"></div>
 </main>
+
+<aside id="panel" aria-label="Quick navigation" hidden>
+  <div id="pTabs" role="tablist" aria-label="Quick navigation">
+    <button role="tab" data-tab="toc">Contents</button><button role="tab" data-tab="pages">Pages</button><button role="tab" data-tab="bms">Bookmarks</button><button role="tab" data-tab="find">Search</button>
+  </div>
+  <div class="pv" data-view="toc"><div class="pl" id="tocList"></div></div>
+  <div class="pv" data-view="pages" hidden>
+    <div id="pFilter"><button data-f="all">All pages</button><button data-f="marked">Marked</button></div>
+    <div class="pl" id="pScroll"><p class="pn" id="pNone" hidden>No marked pages yet. Pages you write on or highlight appear here.</p><div id="pGrid"></div></div>
+  </div>
+  <div class="pv" data-view="bms" hidden><div class="pl" id="bmList"></div></div>
+  <div class="pv" data-view="find" hidden>
+    <div id="sTop"><input class="field" id="sQ" type="search" enterkeyhint="search" placeholder="Search in this book" aria-label="Search in this book" autocomplete="off"><p id="sInfo" role="status"></p></div>
+    <div class="pl" id="sList"></div>
+  </div>
+</aside>
 
 <style>
 footer{position:relative;display:flex;align-items:center;justify-content:center;gap:4px;padding:6px 8px;background:var(--bar);border-top:1px solid var(--line)}
@@ -119,10 +135,83 @@ body.focus #app{grid-template-rows:auto 1fr 0}
     <button id="undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
     <button id="redo" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
   </div>
-  <div class="sep edit"></div>
-  <button id="pageNo" aria-label="Go to page"></button>
+  <div id="nav">
+    <button id="backBtn" hidden><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h16v10"/></svg><span></span></button>
+    <input id="slider" type="range" min="1" max="1" value="1" step="1" aria-label="Move through the book">
+    <button id="pageNo" aria-label="Go to page"></button>
+    <button id="bmBtn" aria-label="Bookmark this page" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-5-6 5z"/></svg></button>
+    <button id="navBtn" aria-label="Contents, pages, bookmarks and search" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M17 8h1M17 12h1M17 16h1"/></svg></button>
+  </div>
+  <div id="peek" hidden><canvas></canvas><b></b><small></small></div>
 </footer>
 </div>
+
+<style>
+/* quick navigation: bottom bar, right panel, search marks */
+#app{grid-template-columns:minmax(0,1fr) auto}
+header,footer{grid-column:1/-1}
+#stage,#panel{grid-row:2}
+#stage{grid-column:1/-1}
+footer{flex-wrap:wrap;z-index:3}
+#nav{display:flex;align-items:center;gap:4px;flex:1 1 480px;max-width:900px}
+#nav svg{display:block;margin:auto}
+#backBtn{display:flex;align-items:center;gap:4px;padding:0 10px;font-size:14px;font-weight:700;color:var(--acc);background:var(--acc2);flex:none}
+#backBtn svg{width:20px;height:20px;margin:0}
+#slider{flex:1;min-width:60px;height:44px;margin:0 8px;accent-color:var(--acc);cursor:pointer}
+#pageNo,#bmBtn,#navBtn{flex:none}
+#bmBtn[aria-pressed=true]{color:var(--acc)}#bmBtn[aria-pressed=true] svg{fill:currentColor}
+#navBtn[aria-pressed=true]{background:var(--acc);color:#fff}
+#nav.dx>:not(#navBtn){display:none}#nav.dx{justify-content:flex-end}
+#peek{position:absolute;bottom:calc(100% + 8px);left:0;width:190px;padding:10px;background:var(--bar);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.25);text-align:center;pointer-events:none}
+#peek canvas{display:block;margin:0 auto 6px;max-width:100%;max-height:200px;background:#fff}
+#peek b{display:block;font-variant-numeric:tabular-nums}
+#peek small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--mute);font-size:13px}
+#panel{grid-column:1/-1;justify-self:end;width:min(340px,88vw);min-height:0;display:flex;flex-direction:column;background:var(--bar);border-left:1px solid var(--line);box-shadow:-6px 0 24px rgba(0,0,0,.2);z-index:2}
+@media (min-width:900px) and (orientation:landscape){
+  #app.side #stage{grid-column:1}
+  #app.side #panel{grid-column:2;box-shadow:none}
+}
+#pTabs{display:flex;padding:6px;gap:2px;border-bottom:1px solid var(--line)}
+#pTabs button{flex:1 1 auto;font-size:14px;font-weight:600;padding:0 6px;color:var(--mute)}
+#pTabs button[aria-selected=true]{background:var(--acc2);color:var(--acc)}
+.pv{flex:1;min-height:0;display:flex;flex-direction:column}
+.pl{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;position:relative}
+.pn{padding:14px 16px;margin:0;color:var(--mute);font-size:14px}
+.tr{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+.tr .tg{flex:none;width:44px;border-radius:0;color:var(--mute)}
+.tr .tg svg{width:18px;height:18px;display:block;margin:auto;transition:transform .15s}
+.tr .tg[aria-expanded=true] svg{transform:rotate(90deg)}
+.tr .go{flex:1;display:flex;align-items:center;gap:10px;text-align:left;padding:9px 12px 9px 4px;border-radius:0;font-size:15px;line-height:1.3}
+.tr .go span{flex:1;overflow-wrap:anywhere}
+.tr .go small{flex:none;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.tr.on{background:var(--acc2)}.tr.on .go{font-weight:700}
+.tr .leaf{flex:none;width:44px}
+#pFilter{display:flex;gap:6px;padding:8px 12px}
+#pFilter button{flex:1;font-size:14px;font-weight:600;background:var(--bg)}
+#pFilter button[aria-pressed=true]{background:var(--acc);color:#fff}
+#pGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0 10px 14px;align-content:start}
+.pt{position:relative;padding:6px 6px 4px;font-size:13px;font-weight:600;color:var(--mute);font-variant-numeric:tabular-nums}
+.pt .bx{display:block;position:relative;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.3);margin-bottom:4px;overflow:hidden}
+.pt canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.pt.on{background:var(--acc);color:#fff}
+.pt.bm::after{content:"";position:absolute;right:12px;top:6px;width:13px;height:22px;background:var(--acc);clip-path:polygon(0 0,100% 0,100% 100%,50% 72%,0 100%)}
+.pt.bm.on::after{background:var(--warn)}
+body.night .pt canvas,body.night #peek canvas{filter:invert(1) hue-rotate(180deg)}body.night .pt .bx{background:#111}
+body.eink .pt canvas,body.eink #peek canvas{filter:grayscale(1) contrast(1.3)}
+.br{display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.br .go{flex:1;text-align:left;padding:9px 4px 9px 14px;border-radius:0}
+.br .go b{display:block;font-weight:600;font-size:15px;overflow-wrap:anywhere}.br .go small{color:var(--mute);font-size:13px}
+.br .ic{flex:none;color:var(--mute);font-size:22px}.br .ic svg{width:20px;height:20px;display:block;margin:auto}
+.br.on{background:var(--acc2)}
+#sTop{padding:10px 12px 6px}
+#sInfo{margin:6px 2px 0;min-height:20px;color:var(--mute);font-size:13px}
+.sr{display:block;width:100%;text-align:left;padding:9px 14px;border-radius:0;border-bottom:1px solid var(--line);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.sr b{display:block;font-size:13px;color:var(--acc)}
+.sr mark{background:#ffe14d;color:#1a1817;border-radius:2px}
+.sr.on{background:var(--acc2)}
+#hits{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#hits i{position:absolute;background:#ff9d00;opacity:.42;border-radius:2px;mix-blend-mode:multiply}
+</style>
 
 <style>
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
@@ -270,16 +359,15 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 /* ---------- docs / tabs ---------- */
 const docs=[];let cur=null,nextId=1;
 function storeKey(d){return 'sr:doc:'+d.name+'|'+d.size}
-let persistT;
-function persist(d){clearTimeout(persistT);persistT=setTimeout(()=>{try{localStorage.setItem(storeKey(d),JSON.stringify({marks:d.marks,page:d.page,view:d.view||null}))}catch(e){}},400)}
+function persist(d){clearTimeout(d.saveT);d.saveT=setTimeout(()=>{try{localStorage.setItem(storeKey(d),JSON.stringify({marks:d.marks,page:d.page,view:d.view||null,bms:d.bms}))}catch(e){}},400)}
 
 async function openDoc(info){
   busy('Opening '+info.name+'…');
   try{
     const pdf=await pdfjsLib.getDocument({data:info.bytes.slice()}).promise;
-    const d={id:nextId++,key:'f:'+info.name+':'+info.bytes.length,kind:'pdf',viewOnly:!!info.viewOnly,name:info.name,size:info.bytes.length,bytes:info.bytes,pdf,drive:info.drive||null,marks:{},page:1,undo:[],redo:[],zoom:1,px:0,py:0};
-    try{const s=JSON.parse(localStorage.getItem(storeKey(d))||'null');if(s){d.marks=s.marks||{};d.page=Math.min(Math.max(1,s.page||1),pdf.numPages);d.view=s.view||null;d.pendingView=true}}catch(e){}
-    docs.push(d);switchTo(d);
+    const d={id:nextId++,key:'f:'+info.name+':'+info.bytes.length,kind:'pdf',viewOnly:!!info.viewOnly,name:info.name,size:info.bytes.length,bytes:info.bytes,pdf,drive:info.drive||null,marks:{},bms:[],back:[],page:1,undo:[],redo:[],zoom:1,px:0,py:0};
+    try{const s=JSON.parse(localStorage.getItem(storeKey(d))||'null');if(s){d.marks=s.marks||{};d.bms=(Array.isArray(s.bms)?s.bms:[]).filter(b=>b&&b.p>=1&&b.p<=pdf.numPages);d.page=Math.min(Math.max(1,s.page||1),pdf.numPages);d.view=s.view||null;d.pendingView=true}}catch(e){}
+    docs.push(d);loadToc(d);switchTo(d);
   }catch(e){toast('Could not open '+info.name+': '+(e.message||'not a readable PDF'),5000)}
   busy('');
 }
@@ -538,7 +626,7 @@ async function openDocx(info){
     const u=info.bytes,ab=u.buffer.slice(u.byteOffset,u.byteOffset+u.byteLength);
     const r=await mammoth.convertToHtml({arrayBuffer:ab});
     const html=DOMPurify.sanitize(r.value,{FORBID_TAGS:['style','form','input','button','textarea','select'],FORBID_ATTR:['style','color','bgcolor']});
-    const d={id:nextId++,key:'f:'+info.name+':'+u.length,kind:'docx',viewOnly:true,drive:info.drive||null,name:info.name,size:u.length,html,scroll:0,marks:{},undo:[],redo:[]};
+    const d={id:nextId++,key:'f:'+info.name+':'+u.length,kind:'docx',viewOnly:true,drive:info.drive||null,name:info.name,size:u.length,html,heads:docHeads(html),scroll:0,marks:{},undo:[],redo:[]};
     docs.push(d);switchTo(d);
   }catch(e){toast('Could not open '+info.name+': '+(e.message||'unreadable file'),5000)}
   busy('');
@@ -555,7 +643,7 @@ function drawTabs(){
   const dx=!!cur&&cur.kind==='docx';
   $('saveBtn').disabled=!cur;$('saveBtn').hidden=!!cur&&cur.viewOnly;
   $('empty').hidden=!!cur;$('addTab').setAttribute('aria-pressed',String(!cur));$('wrap').hidden=!cur||dx;$('strip').hidden=!cur||dx;$('pageNo').hidden=!cur||dx;if(typeof updateChip==='function')updateChip();$('docView').hidden=!dx;
-  $('toolbar').hidden=!cur||dx;$('toolbar').classList.toggle('ro',!!cur&&!!cur.viewOnly);
+  $('toolbar').hidden=!cur||(dx&&!cur.heads.length);$('toolbar').classList.toggle('ro',!!cur&&!!cur.viewOnly);navSync();
 }
 $('tabs').addEventListener('click',async e=>{
   const c=e.target.closest('[data-close-tab]');
@@ -572,7 +660,7 @@ function switchTo(d){if(cur&&cur.kind==='docx')cur.scroll=$('docView').scrollTop
 
 /* ---------- rendering ---------- */
 const strip=$('strip'),nbs={'-1':$('nbPrev'),'1':$('nbNext')};
-let pageCache=null,renderTask=null,renderGen=0,turning=false;const nbStep={'1':0,'-1':0};
+let mainBusy=0,pageCache=null,renderTask=null,renderGen=0,turning=false;const nbStep={'1':0,'-1':0};
 const pcache=new Map();
 function stageSize(){const r=stage.getBoundingClientRect();return {sw:r.width,sh:r.height}}
 function fitOf(vp1,z){const {sw,sh}=stageSize();const f=Math.min((sw-16)/vp1.width,(sh-16)/vp1.height);return {w:vp1.width*f*(z||1),h:vp1.height*f*(z||1),sw,sh}}
@@ -584,7 +672,7 @@ async function bitmap(d,n,w){
   const pg=await getPg(d,n),vp1=d.vps[n];
   let scale=w/vp1.width*DPR;const px=vp1.width*vp1.height*scale*scale;if(px>9e6)scale*=Math.sqrt(9e6/px);
   const vp=pg.getViewport({scale}),c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);
-  await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+  mainBusy++;try{await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise}finally{mainBusy--}
   pcache.set(k,c);while(pcache.size>5)pcache.delete(pcache.keys().next().value);
   return c;
 }
@@ -617,7 +705,7 @@ function updateChip(){}
 async function renderPage(newPage){
   if(!cur||cur.kind==='docx')return;
   const d=cur,gen=++renderGen,n=d.page;
-  $('pageNo').textContent=n+' / '+d.pdf.numPages;updateChip();
+  $('pageNo').textContent=n+' / '+d.pdf.numPages;updateChip();navSync();
   if(newPage||!pageCache||pageCache.doc!==d||pageCache.n!==n){
     await getPg(d,n);
     if(gen!==renderGen)return;
@@ -684,14 +772,353 @@ $('pageNo').addEventListener('click',async()=>{
   $('askBody').innerHTML=`<input class="field" id="goN" type="number" inputmode="numeric" min="1" max="${cur.pdf.numPages}" value="${cur.page}"><p class="note">1 to ${cur.pdf.numPages}</p>`;
   const y=$('askYes');y.textContent='Go';y.className='btn pri';
   const done=()=>{closeSheet('askSheet');y.onclick=null};
-  y.onclick=()=>{const v=parseInt($('goN').value,10);done();if(v)goPage(v)};
+  y.onclick=()=>{const v=parseInt($('goN').value,10);done();if(v)jump(v)};
   $('askNo').onclick=done;openSheet('askSheet');setTimeout(()=>$('goN')?.select(),50);
 });
 document.addEventListener('keydown',e=>{
-  if(document.querySelector('.sheet.on'))return;
+  if(document.querySelector('.sheet.on')||e.target.closest?.('input'))return;
+  if(e.key==='Escape'&&pOpen)setPanel(false);
   if(e.key==='ArrowRight'||e.key==='PageDown')turnPage(1);
   if(e.key==='ArrowLeft'||e.key==='PageUp')turnPage(-1);
 });
+
+/* ---------- quick navigation: contents, page previews, bookmarks, search, slider, back ---------- */
+let pOpen=false,navDoc=null,markedOnly=false;
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+/* background work waits while the page being read is drawn */
+async function idle(){while(mainBusy)await sleep(30)}
+const sideBySide=matchMedia('(min-width:900px) and (orientation:landscape)');
+const hasPanel=d=>!!d&&(d.kind==='pdf'||d.heads.length>0);
+const markedPages=d=>Object.keys(d.marks).filter(k=>d.marks[k].length).map(Number).sort((a,b)=>a-b);
+
+function jump(n){
+  const d=cur;if(!d||d.kind!=='pdf')return;
+  if(turning){setTimeout(()=>{if(cur===d)jump(n)},300);return}
+  n=Math.max(1,Math.min(d.pdf.numPages,n));
+  if(n!==d.page){
+    d.back.push(d.page);if(d.back.length>50)d.back.shift();
+    nbs['-1'].hidden=true;nbs['1'].hidden=true;goPage(n);
+  }
+  chosen();
+}
+/* where the panel covers the page, it closes once something is chosen */
+function chosen(){if(pOpen&&!sideBySide.matches)setPanel(false)}
+$('backBtn').onclick=()=>{if(!cur||!cur.back||!cur.back.length||turning)return;nbs['-1'].hidden=true;nbs['1'].hidden=true;goPage(cur.back.pop())};
+
+/* contents */
+function docHeads(html){
+  const t=document.createElement('template');t.innerHTML=html;
+  const h=[...t.content.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((h,i)=>({title:h.textContent.replace(/\s+/g,' ').trim(),lv:+h.tagName[1]-1,i})).filter(h=>h.title);
+  return h.length?nest(h):h;
+}
+function nest(list){list.forEach((x,i)=>{x.kids=!!list[i+1]&&list[i+1].lv>x.lv;x.open=false});const tops=list.filter(x=>x.lv===list[0].lv);if(tops.length===1)tops[0].open=true;return list}
+async function destPage(d,x){
+  if(x.page||!x.dest)return x.page||0;
+  try{
+    const dest=typeof x.dest==='string'?await d.pdf.getDestination(x.dest):x.dest,r=dest&&dest[0];
+    const n=Number.isInteger(r)?r+1:r?await d.pdf.getPageIndex(r)+1:0;
+    if(n>=1&&n<=d.pdf.numPages)x.page=n;
+  }catch(e){}
+  return x.page||0;
+}
+function loadToc(d){
+  d.toc=[];d.tocDone=false;
+  d.tocReady=(async()=>{
+    try{
+      const out=await d.pdf.getOutline(),flat=[];
+      (function walk(items,lv){for(const o of items||[]){flat.push({title:(o.title||'').replace(/\s+/g,' ').trim()||'Untitled',lv,dest:o.dest,page:0});walk(o.items,lv+1)}})(out,0);
+      d.toc=flat.length?nest(flat):[];
+    }catch(e){}
+    d.tocDone=true;
+  })();
+  d.tocReady.then(async()=>{
+    if(pOpen&&cur===d){d.tab=d.tab||(d.toc.length?'toc':'pages');navSync(true)}
+    for(let i=0;i<d.toc.length;i+=20){
+      await idle();if(!docs.includes(d)&&cur!==d)return;
+      await Promise.all(d.toc.slice(i,i+20).map(x=>destPage(d,x)));
+    }
+    if(cur===d){d.tocAt=-2;navSync()}
+  });
+}
+function chapterAt(d,n){let best=-1,bp=0;(d.toc||[]).forEach((x,i)=>{if(x.page&&x.page<=n&&x.page>=bp){best=i;bp=x.page}});return best}
+const chapterName=(d,n)=>{const i=chapterAt(d,n);return i<0?'':d.toc[i].title};
+function openParents(list,i){let lv=list[i].lv;for(let k=i-1;k>=0&&lv>0;k--)if(list[k].lv<lv){list[k].open=true;lv=list[k].lv}}
+function drawToc(reveal){
+  const d=cur,box=$('tocList'),top=box.scrollTop,list=d.kind==='pdf'?d.toc:d.heads;
+  const at=d.kind==='pdf'?chapterAt(d,d.page):-1;
+  if(reveal&&at>=0)openParents(list,at);
+  const frag=document.createDocumentFragment();let shut=Infinity,on=null;
+  list.forEach((x,i)=>{
+    if(x.lv>shut)return;shut=x.kids&&!x.open?x.lv:Infinity;
+    const r=el('div','tr'+(i===at?' on':''));r.style.paddingLeft=Math.min(x.lv,6)*14+'px';
+    if(x.kids){
+      const t=el('button','tg');t.innerHTML='<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>';
+      t.setAttribute('aria-expanded',String(x.open));t.setAttribute('aria-label',(x.open?'Close ':'Open ')+x.title);
+      t.onclick=()=>{x.open=!x.open;drawToc()};r.append(t);
+    }else r.append(el('span','leaf'));
+    const b=el('button','go');b.append(el('span','',x.title));if(x.page)b.append(el('small','',x.page));
+    b.onclick=async()=>{
+      if(d.kind!=='pdf'){const h=$('docView').firstElementChild.shadowRoot.querySelectorAll('h1,h2,h3,h4,h5,h6')[x.i];if(h)h.scrollIntoView();chosen();return}
+      const n=await destPage(d,x);if(cur!==d)return;
+      if(n)jump(n);else if(x.kids){x.open=!x.open;drawToc()}else toast('This title has no page linked to it.');
+    };
+    r.append(b);if(i===at)on=r;frag.append(r);
+  });
+  if(!list.length)frag.append(el('p','pn',d.tocDone===false?'Reading the contents…':'This PDF has no built-in contents list. Use Pages, Bookmarks or Search instead.'));
+  box.replaceChildren(frag);box.scrollTop=top;
+  if(reveal&&on)inView(box,on);
+}
+/* scroll only inside the list, and only when needed */
+function inView(box,e){
+  const a=box.getBoundingClientRect(),b=e.getBoundingClientRect();
+  if(b.top<a.top||b.bottom>a.bottom)box.scrollTop+=b.top-a.top-(a.height-b.height)/2;
+}
+
+/* page previews: only those near the visible part of the list are drawn */
+const thumbs=new Map(),THUMB_MAX=90;
+async function thumb(d,n){
+  const k=d.id+':'+n;
+  if(thumbs.has(k)){const c=thumbs.get(k);thumbs.delete(k);thumbs.set(k,c);return c}
+  const pg=await d.pdf.getPage(n),v=pg.getViewport({scale:1}),w=150*Math.min(DPR,2),scale=Math.min(w/v.width,w*2/v.height);
+  const vp=pg.getViewport({scale}),c=document.createElement('canvas');
+  c.width=Math.max(1,Math.floor(vp.width));c.height=Math.max(1,Math.floor(vp.height));
+  await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+  if(Math.abs(n-d.page)>1)try{pg.cleanup()}catch(e){}
+  if(!docs.includes(d))return c;
+  thumbs.set(k,c);while(thumbs.size>THUMB_MAX){const o=thumbs.keys().next().value;thumbs.get(o).remove();thumbs.delete(o)}
+  return c;
+}
+function inkOn(d,n,c){
+  const ms=d.marks[n]||[],x=c.getContext('2d');
+  for(const hl of [true,false])for(const s of ms)if((s.t==='hl')===hl)paint(x,s,c.width,c.height);
+}
+let cells=[],near=new Set(),drawing=false,failed=new Set();
+const io=new IntersectionObserver(es=>{for(const e of es){const n=+e.target.dataset.n;if(e.isIntersecting)near.add(n);else near.delete(n)}drawThumbs()},{root:$('pScroll'),rootMargin:'300px 0px'});
+function buildGrid(){
+  const d=cur;io.disconnect();near.clear();failed.clear();
+  const vp=d.vps&&d.vps[d.page],ratio=vp?vp.width+'/'+vp.height:'3/4',frag=document.createDocumentFragment();
+  cells=[null];
+  for(let n=1;n<=d.pdf.numPages;n++){
+    const b=el('button','pt'),x=el('span','bx');x.style.aspectRatio=ratio;b.dataset.n=n;b.append(x,String(n));b.setAttribute('aria-label','Page '+n);
+    cells.push(b);frag.append(b);
+  }
+  $('pGrid').replaceChildren(frag);$('pGrid').dataset.doc=d.id;
+  for(let n=1;n<cells.length;n++)io.observe(cells[n]);
+}
+$('pGrid').addEventListener('click',e=>{const b=e.target.closest('.pt');if(b)jump(+b.dataset.n)});
+async function drawThumbs(){
+  if(drawing)return;drawing=true;
+  try{
+    for(;;){
+      const d=cur;if(!pOpen||!d||d.kind!=='pdf'||$('pGrid').dataset.doc!=d.id)break;
+      const n=[...near].sort((a,b)=>a-b).find(n=>!failed.has(n)&&!cells[n].querySelector('.pg'));
+      if(!n)break;
+      await idle();
+      try{
+        const c=await thumb(d,n);if(cur!==d)continue;
+        c.classList.add('pg');cells[n].firstChild.prepend(c);inkThumb(d,n);
+      }catch(e){if(cur===d)failed.add(n)}
+    }
+  }finally{drawing=false}
+}
+function inkThumb(d,n){
+  const b=cells[n];if(!b||$('pGrid').dataset.doc!=d.id)return;
+  const old=b.querySelector('.ik'),pg=b.querySelector('.pg');if(old)old.remove();
+  if(!pg||!(d.marks[n]||[]).length)return;
+  const c=el('canvas','ik');c.width=pg.width;c.height=pg.height;inkOn(d,n,c);b.firstChild.append(c);
+}
+function drawPages(reveal){
+  const d=cur,ms=new Set(markedPages(d)),bm=new Set(d.bms.map(b=>b.p));
+  if($('pGrid').dataset.doc!=d.id)buildGrid();
+  for(let n=1;n<cells.length;n++){const b=cells[n];b.hidden=markedOnly&&!ms.has(n);b.classList.toggle('on',n===d.page);b.classList.toggle('bm',bm.has(n))}
+  const [a,m]=$('pFilter').children;a.setAttribute('aria-pressed',String(!markedOnly));m.setAttribute('aria-pressed',String(markedOnly));m.textContent='Marked ('+ms.size+')';
+  $('pNone').hidden=!markedOnly||ms.size>0;
+  if(reveal&&!cells[d.page].hidden)inView($('pScroll'),cells[d.page]);
+  drawThumbs();
+}
+$('pFilter').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!cur)return;markedOnly=b.dataset.f==='marked';$('pScroll').scrollTop=0;drawPages(true)});
+function marksChanged(n){if(!cur||cur.kind!=='pdf')return;inkThumb(cur,n);if(pOpen&&cur.tab==='pages')drawPages()}
+
+/* bookmarks */
+async function toggleBm(n){
+  const d=cur,i=d.bms.findIndex(b=>b.p===n);
+  if(i<0){d.bms.push({p:n,t:''});d.bms.sort((a,b)=>a.p-b.p);toast('Page '+n+' bookmarked',1500)}
+  else{
+    const b=d.bms[i];
+    if(b.t&&!await ask('Remove this bookmark?','"'+b.t+'" on page '+n+' will be removed.','Remove',true))return;
+    d.bms=d.bms.filter(x=>x!==b);
+  }
+  persist(d);if(cur===d)navSync(true);
+}
+$('bmBtn').onclick=()=>{if(cur&&cur.kind==='pdf')toggleBm(cur.page)};
+function renameBm(d,b){
+  $('askT').textContent='Name this bookmark';
+  const i=el('input','field');i.maxLength=120;i.value=b.t;i.placeholder='Page '+b.p;i.setAttribute('aria-label','Bookmark name');i.autocomplete='off';
+  $('askBody').replaceChildren(i);
+  const y=$('askYes');y.textContent='Save';y.className='btn pri';
+  const done=()=>{closeSheet('askSheet');y.onclick=null};
+  y.onclick=()=>{b.t=i.value.trim();done();persist(d);if(cur===d)navSync(true)};
+  i.onkeydown=e=>{if(e.key==='Enter')y.click()};
+  $('askNo').onclick=done;openSheet('askSheet');setTimeout(()=>i.focus(),50);
+}
+function drawBms(){
+  const d=cur,frag=document.createDocumentFragment();
+  for(const b of d.bms){
+    const ch=chapterName(d,b.p),r=el('div','br'+(b.p===d.page?' on':'')),g=el('button','go'),e=el('button','ic'),x=el('button','ic','×');
+    g.append(el('b','',b.t||ch||'Page '+b.p),el('small','','Page '+b.p+(b.t&&ch?' · '+ch:'')));g.onclick=()=>jump(b.p);
+    e.innerHTML='<svg viewBox="0 0 24 24"><path d="M15 4l5 5L9 20H4v-5z"/></svg>';e.setAttribute('aria-label','Rename bookmark on page '+b.p);e.onclick=()=>renameBm(d,b);
+    x.setAttribute('aria-label','Remove bookmark on page '+b.p);x.onclick=()=>toggleBm(b.p);
+    r.append(g,e,x);frag.append(r);
+  }
+  if(!d.bms.length)frag.append(el('p','pn','No bookmarks yet. Tap the ribbon at the bottom to keep the page you are on.'));
+  $('bmList').replaceChildren(frag);
+}
+
+/* search: page text is read once, then kept while the file is open */
+const FOLD={'\u2018':"'",'\u2019':"'",'\u201c':'"','\u201d':'"','\u2010':'-','\u2011':'-','\u2012':'-','\u2013':'-','\u2014':'-','\u2212':'-'};
+function fold(ch){return (FOLD[ch]||ch).normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u065f\u00ad\u0640]/g,'')}
+const low=s=>{let o='';for(const c of s){const l=c.toLowerCase();o+=l.length===c.length?l:c}return o};
+/* one string per page; with map=true also where each letter came from */
+function pageString(items,map){
+  let s='';const at=[];
+  const add=(t,i,k)=>{for(let j=0;j<t.length;j++){let c=t[j];if(/\s/.test(c)){if(!s||s.endsWith(' '))continue;c=' '}s+=c;if(map)at.push([i,k])}};
+  items.forEach((it,i)=>{
+    if(typeof it.str!=='string')return;
+    for(let k=0;k<it.str.length;k++)add(fold(it.str[k]),i,k);
+    if(it.hasEOL){if(/[a-z]-$/i.test(s)){s=s.slice(0,-1);if(map)at.pop()}else add(' ',i,it.str.length)}
+  });
+  return map?{s,at}:s;
+}
+async function pageItems(d,n){const pg=await d.pdf.getPage(n);return (await pg.getTextContent()).items}
+function queryRe(q){
+  let t='';for(const c of q.trim().replace(/\s+/g,' '))t+=fold(c);t=low(t);
+  if(t.replace(/\s/g,'').length<2)return null;
+  return new RegExp(t.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&').replace(/-/g,'-?').replace(/ /g,'[ -]'),'g');
+}
+let findSeq=0;
+async function runFind(){
+  const d=cur,seq=++findSeq,list=$('sList'),info=$('sInfo');
+  list.replaceChildren();info.textContent='';
+  if(!d||d.kind!=='pdf')return;
+  const re=queryRe(d.q||'');d.re=re;drawHits();
+  if(!re){if((d.q||'').trim())info.textContent='Type at least 2 letters.';return}
+  const N=d.pdf.numPages;let hits=0,pages=0,empty=0;d.txt=d.txt||[];
+  for(let n=1;n<=N;n++){
+    if(d.txt[n]==null){
+      await idle();if(seq!==findSeq)return;
+      let s='';try{s=pageString(await pageItems(d,n))}catch(e){}
+      if(seq!==findSeq)return;
+      d.txt[n]=s;
+    }else if(n%100===0){await sleep(0);if(seq!==findSeq)return}
+    const s=d.txt[n];if(!s.trim()){empty++;continue}
+    const ms=[...low(s).matchAll(re)];
+    if(ms.length){
+      hits+=ms.length;pages++;
+      const m=ms[0],a=Math.max(0,m.index-45),z=m.index+m[0].length,b=el('button','sr'+(n===d.page?' on':'')),ch=chapterName(d,n);
+      b.dataset.n=n;
+      b.append(el('b','','Page '+n+(ms.length>1?' · '+ms.length+' matches':'')+(ch?' · '+ch:'')),(a?'…':'')+s.slice(a,m.index),el('mark','',s.slice(m.index,z)),s.slice(z,z+70)+(z+70<s.length?'…':''));
+      b.onclick=()=>jump(n);list.append(b);
+    }
+    if(n%10===0)info.textContent='Searching page '+n+' of '+N+'… '+(hits?hits+' found':'');
+  }
+  info.textContent=empty===N?'This PDF has no searchable text. It is probably a scan.'
+    :(hits?hits+(hits===1?' match':' matches')+' on '+pages+(pages===1?' page':' pages'):'No matches')+(empty>N*.3?'. '+empty+' pages have no text and could not be searched.':'');
+}
+let sT;
+$('sQ').addEventListener('input',()=>{if(!cur)return;cur.q=$('sQ').value;findSeq++;clearTimeout(sT);sT=setTimeout(runFind,cur.q?400:0)});
+$('sQ').addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(sT);$('sQ').blur();runFind()}});
+/* the found words, marked on the page (only on screen, never saved) */
+let hitSeq=0;
+async function drawHits(){
+  const seq=++hitSeq,d=cur,box=$('hits');box.replaceChildren();
+  if(!d||d.kind!=='pdf'||!d.re)return;
+  const n=d.page;
+  try{
+    const items=await pageItems(d,n),vp=(await d.pdf.getPage(n)).getViewport({scale:1});
+    if(seq!==hitSeq||cur!==d||d.page!==n)return;
+    const {s,at}=pageString(items,true),frag=document.createDocumentFragment();
+    for(const m of low(s).matchAll(d.re)){
+      const span=new Map();
+      for(let i=m.index;i<m.index+m[0].length;i++){const [it,k]=at[i],r=span.get(it);if(r)r[1]=k+1;else span.set(it,[k,k+1])}
+      for(const [i,[a,b]] of span){
+        const it=items[i],len=it.str.length;if(!len||!it.width||a>=len)continue;
+        const t=pdfjsLib.Util.transform(vp.transform,it.transform),h=Math.hypot(t[2],t[3]),ang=Math.atan2(t[1],t[0]);
+        const f0=it.dir==='rtl'?1-b/len:a/len,off=it.width*f0,w=it.width*(Math.min(b,len)-a)/len,x=t[4]+Math.cos(ang)*off,y=t[5]+Math.sin(ang)*off;
+        const e=document.createElement('i');
+        e.style.cssText=`left:${x/vp.width*100}%;top:${(y-h*.9)/vp.height*100}%;width:${w/vp.width*100}%;height:${h*1.2/vp.height*100}%;transform-origin:0 75%;transform:rotate(${ang}rad)`;
+        frag.append(e);
+      }
+    }
+    box.replaceChildren(frag);
+  }catch(e){}
+}
+
+/* slider */
+let peekSeq=0,peekT;
+function hidePeek(){peekSeq++;clearTimeout(peekT);$('peek').hidden=true}
+$('slider').addEventListener('input',()=>{
+  const d=cur;if(!d||d.kind!=='pdf')return;
+  const s=$('slider'),n=+s.value,p=$('peek'),seq=++peekSeq;p.hidden=false;
+  p.children[1].textContent='Page '+n;p.children[2].textContent=chapterName(d,n);
+  const f=$('toolbar').getBoundingClientRect(),r=s.getBoundingClientRect(),x=r.left-f.left+10+(r.width-20)*(n-1)/Math.max(1,d.pdf.numPages-1);
+  p.style.left=Math.max(8,Math.min(f.width-198,x-95))+'px';
+  clearTimeout(peekT);
+  peekT=setTimeout(async()=>{
+    try{
+      const c=await thumb(d,n);if(seq!==peekSeq)return;
+      const o=p.children[0];o.width=c.width;o.height=c.height;o.getContext('2d').drawImage(c,0,0);inkOn(d,n,o);
+    }catch(e){}
+  },thumbs.has(d.id+':'+n)?0:70);
+});
+$('slider').addEventListener('change',()=>{const n=+$('slider').value;hidePeek();$('slider').blur();jump(n);navSync()});
+for(const t of ['pointerup','pointercancel','blur'])$('slider').addEventListener(t,()=>setTimeout(()=>{hidePeek();navSync()},0));
+
+/* the panel itself */
+async function setPanel(on){
+  const d=cur;
+  if(on&&d&&d.kind==='pdf'&&!d.tab){await d.tocReady;if(cur!==d)return;d.tab=d.tab||(d.toc.length?'toc':'pages')}
+  pOpen=on&&hasPanel(cur);if(popOpen){popOpen=false;drawToolbar()}
+  if(!pOpen&&$('panel').contains(document.activeElement))document.activeElement.blur();
+  navSync(true);
+}
+$('navBtn').onclick=()=>setPanel(!pOpen);
+$('pTabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!cur)return;cur.tab=b.dataset.tab;navSync(true);if(cur.tab==='find'&&!cur.q)$('sQ').focus()});
+sideBySide.addEventListener('change',()=>navSync());
+let navPage=0;
+/* called on every page change; full=true redraws the open tab as well */
+function navSync(full){
+  const d=cur,pdf=!!d&&d.kind==='pdf';
+  const newDoc=d!==navDoc;
+  if(newDoc){
+    navDoc=d;full=true;findSeq++;clearTimeout(sT);hidePeek();$('sList').replaceChildren();$('sInfo').textContent='';$('sQ').value=d&&d.q||'';$('hits').replaceChildren();hitSeq++;
+    for(const k of [...thumbs.keys()])if(!docs.some(x=>k.startsWith(x.id+':'))){thumbs.get(k).remove();thumbs.delete(k)}
+  }
+  const show=pOpen&&hasPanel(d);
+  $('panel').hidden=!show;$('app').classList.toggle('side',show);
+  $('navBtn').setAttribute('aria-pressed',String(show));$('nav').classList.toggle('dx',!!d&&!pdf);
+  if(!d)return;
+  const moved=newDoc||navPage!==d.page;navPage=d.page;
+  if(pdf){
+    const s=$('slider'),b=d.back[d.back.length-1],on=d.bms.some(x=>x.p===d.page);
+    s.max=d.pdf.numPages;s.disabled=d.pdf.numPages<2;if($('peek').hidden){s.value=d.page;s.setAttribute('aria-valuetext','Page '+d.page+' of '+d.pdf.numPages)}
+    $('backBtn').hidden=!b;if(b){$('backBtn').lastElementChild.textContent=b;$('backBtn').setAttribute('aria-label','Back to page '+b)}
+    $('bmBtn').setAttribute('aria-pressed',String(on));$('bmBtn').setAttribute('aria-label',on?'Remove bookmark from this page':'Bookmark this page');
+    if(moved&&d.re)drawHits();
+  }
+  if(!show)return;
+  const tab=pdf?d.tab||'pages':'toc';
+  for(const b of $('pTabs').children){b.hidden=!pdf&&b.dataset.tab!=='toc';b.setAttribute('aria-selected',String(b.dataset.tab===tab))}
+  document.querySelectorAll('.pv').forEach(v=>v.hidden=v.dataset.view!==tab);
+  if(tab==='toc'){const at=pdf?chapterAt(d,d.page):-1;if(full||at!==d.tocAt){d.tocAt=at;drawToc(true)}}
+  else if(!full&&!moved)return;
+  else if(tab==='pages')drawPages(true);
+  else if(tab==='bms')drawBms();
+  else if(tab==='find'){
+    if(d.q&&newDoc)runFind();
+    for(const r of $('sList').children)r.classList.toggle('on',+r.dataset.n===d.page);
+  }
+}
 
 /* ---------- ink ---------- */
 function pageMarks(){return cur.marks[cur.page]||(cur.marks[cur.page]=[])}
@@ -720,19 +1147,19 @@ function drawInk(){
   if(live&&live.t!=='er')paint(ctx,live,W,H);
 }
 let inkRaf=0;function inkSoon(){if(!inkRaf)inkRaf=requestAnimationFrame(()=>{inkRaf=0;drawInk()})}
-function pushOp(op){cur.undo.push(op);cur.redo.length=0;persist(cur)}
+function pushOp(op){cur.undo.push(op);cur.redo.length=0;persist(cur);marksChanged(op.page)}
 function undo(){
   if(!cur)return;const op=cur.undo.pop();if(!op)return;
   const arr=cur.marks[op.page]||(cur.marks[op.page]=[]);
   if(op.type==='add'){const i=arr.indexOf(op.s);if(i>=0)arr.splice(i,1)}
   else arr.splice(Math.min(op.i,arr.length),0,op.s);
-  cur.redo.push(op);persist(cur);if(op.page!==cur.page)goPage(op.page);else drawInk();
+  cur.redo.push(op);persist(cur);marksChanged(op.page);if(op.page!==cur.page)goPage(op.page);else drawInk();
 }
 function redo(){
   if(!cur)return;const op=cur.redo.pop();if(!op)return;
   const arr=cur.marks[op.page]||(cur.marks[op.page]=[]);
   if(op.type==='add')arr.push(op.s);else{const i=arr.indexOf(op.s);if(i>=0)arr.splice(i,1)}
-  cur.undo.push(op);persist(cur);if(op.page!==cur.page)goPage(op.page);else drawInk();
+  cur.undo.push(op);persist(cur);marksChanged(op.page);if(op.page!==cur.page)goPage(op.page);else drawInk();
 }
 function toUV(e){const r=inkc.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
 function eraseAt(uv){
@@ -782,6 +1209,7 @@ function drawingPointer(e){
 }
 stage.addEventListener('pointerdown',e=>{
   if(popOpen){popOpen=false;drawToolbar()}
+  if(pOpen&&cur&&!sideBySide.matches){setPanel(false);return}
   if(!cur||cur.kind==='docx'||e.target.closest('#docView'))return;
   if(penActive&&e.pointerType==='touch')return;
   try{stage.setPointerCapture(e.pointerId)}catch(_){}
