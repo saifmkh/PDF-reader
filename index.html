@@ -137,10 +137,14 @@ body.focus #app{grid-template-rows:auto 1fr 0}
   </div>
   <div id="nav">
     <button id="backBtn" hidden><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h16v10"/></svg><span></span></button>
-    <input id="slider" type="range" min="1" max="1" value="1" step="1" aria-label="Move through the book">
-    <button id="pageNo" aria-label="Go to page"></button>
+    <button id="pageNo" aria-label="Go to page" aria-expanded="false" aria-controls="goBar"></button>
     <button id="bmBtn" aria-label="Bookmark this page" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-5-6 5z"/></svg></button>
     <button id="navBtn" aria-label="Contents, pages, bookmarks and search" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M17 8h1M17 12h1M17 16h1"/></svg></button>
+  </div>
+  <div id="goBar" hidden>
+    <input id="slider" type="range" min="1" max="1" value="1" step="1" aria-label="Move through the book">
+    <input class="field" id="goN" type="number" inputmode="numeric" enterkeyhint="go" min="1" aria-label="Page number">
+    <button class="btn pri" id="goBtn">Go</button>
   </div>
   <div id="peek" hidden><canvas></canvas><b></b><small></small></div>
 </footer>
@@ -153,7 +157,7 @@ header,footer{grid-column:1/-1}
 #stage,#panel{grid-row:2}
 #stage{grid-column:1/-1}
 footer{flex-wrap:wrap;z-index:3}
-#nav{display:flex;align-items:center;gap:4px;flex:1 1 480px;max-width:900px}
+#nav{display:flex;align-items:center;gap:4px;flex:1 1 auto;justify-content:flex-end}
 #nav svg{display:block;margin:auto}
 #backBtn{display:flex;align-items:center;gap:4px;padding:0 10px;font-size:14px;font-weight:700;color:var(--acc);background:var(--acc2);flex:none}
 #backBtn svg{width:20px;height:20px;margin:0}
@@ -162,7 +166,10 @@ footer{flex-wrap:wrap;z-index:3}
 #bmBtn[aria-pressed=true]{color:var(--acc)}#bmBtn[aria-pressed=true] svg{fill:currentColor}
 #navBtn[aria-pressed=true]{background:var(--acc);color:#fff}
 #nav.dx>:not(#navBtn){display:none}#nav.dx{justify-content:flex-end}
-#peek{position:absolute;bottom:calc(100% + 8px);left:0;width:190px;padding:10px;background:var(--bar);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.25);text-align:center;pointer-events:none}
+#goBar{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);width:min(900px,calc(100% - 16px));display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bar);border:1px solid var(--line);border-radius:16px;box-shadow:0 6px 24px rgba(0,0,0,.2)}
+#goN{flex:none;width:88px;text-align:center}#goBtn{flex:none}
+#pageNo[aria-expanded=true]{background:var(--acc2);color:var(--acc)}
+#peek{position:absolute;bottom:calc(100% + 82px);left:0;width:190px;padding:10px;background:var(--bar);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.25);text-align:center;pointer-events:none}
 #peek canvas{display:block;margin:0 auto 6px;max-width:100%;max-height:200px;background:#fff}
 #peek b{display:block;font-variant-numeric:tabular-nums}
 #peek small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--mute);font-size:13px}
@@ -323,6 +330,7 @@ function drawToolbar(){
 }
 $('toolbar').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.id!=='pageNo'&&!$('goBar').hidden)goBar(false);
   if(b.dataset.tool){
     if(pref.tool===b.dataset.tool)popOpen=!popOpen;
     else{pref.tool=b.dataset.tool;popOpen=false}
@@ -766,18 +774,20 @@ function goPage(n){
   if(n===cur.page)return false;
   cur.page=n;cur.pendingView=true;persist(cur);renderPage(true);return true;
 }
-$('pageNo').addEventListener('click',async()=>{
-  if(!cur||cur.kind==='docx')return;
-  $('askT').textContent='Go to page';
-  $('askBody').innerHTML=`<input class="field" id="goN" type="number" inputmode="numeric" min="1" max="${cur.pdf.numPages}" value="${cur.page}"><p class="note">1 to ${cur.pdf.numPages}</p>`;
-  const y=$('askYes');y.textContent='Go';y.className='btn pri';
-  const done=()=>{closeSheet('askSheet');y.onclick=null};
-  y.onclick=()=>{const v=parseInt($('goN').value,10);done();if(v)jump(v)};
-  $('askNo').onclick=done;openSheet('askSheet');setTimeout(()=>$('goN')?.select(),50);
-});
+/* the slider and number box: shown by the page number, gone after a choice */
+function goBar(on){
+  on=on&&!!cur&&cur.kind==='pdf';
+  if(on){if(popOpen){popOpen=false;drawToolbar()}if(pOpen&&!sideBySide.matches)setPanel(false);$('goN').value=cur.page;$('goN').max=cur.pdf.numPages}
+  else{hidePeek();if($('goBar').contains(document.activeElement))document.activeElement.blur()}
+  $('goBar').hidden=!on;$('pageNo').setAttribute('aria-expanded',String(on));
+}
+$('pageNo').onclick=()=>goBar($('goBar').hidden);
+$('goBtn').onclick=()=>{const v=parseInt($('goN').value,10);goBar(false);if(v)jump(v)};
+$('goN').addEventListener('focus',()=>$('goN').select());
+$('goBar').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='goN')$('goBtn').click();else if(e.key==='Escape')goBar(false)});
 document.addEventListener('keydown',e=>{
   if(document.querySelector('.sheet.on')||e.target.closest?.('input'))return;
-  if(e.key==='Escape'&&pOpen)setPanel(false);
+  if(e.key==='Escape'){if(!$('goBar').hidden)goBar(false);else if(pOpen)setPanel(false)}
   if(e.key==='ArrowRight'||e.key==='PageDown')turnPage(1);
   if(e.key==='ArrowLeft'||e.key==='PageUp')turnPage(-1);
 });
@@ -1059,7 +1069,7 @@ let peekSeq=0,peekT;
 function hidePeek(){peekSeq++;clearTimeout(peekT);$('peek').hidden=true}
 $('slider').addEventListener('input',()=>{
   const d=cur;if(!d||d.kind!=='pdf')return;
-  const s=$('slider'),n=+s.value,p=$('peek'),seq=++peekSeq;p.hidden=false;
+  const s=$('slider'),n=+s.value,p=$('peek'),seq=++peekSeq;p.hidden=false;$('goN').value=n;
   p.children[1].textContent='Page '+n;p.children[2].textContent=chapterName(d,n);
   const f=$('toolbar').getBoundingClientRect(),r=s.getBoundingClientRect(),x=r.left-f.left+10+(r.width-20)*(n-1)/Math.max(1,d.pdf.numPages-1);
   p.style.left=Math.max(8,Math.min(f.width-198,x-95))+'px';
@@ -1071,7 +1081,7 @@ $('slider').addEventListener('input',()=>{
     }catch(e){}
   },thumbs.has(d.id+':'+n)?0:70);
 });
-$('slider').addEventListener('change',()=>{const n=+$('slider').value;hidePeek();$('slider').blur();jump(n);navSync()});
+$('slider').addEventListener('change',()=>{const n=+$('slider').value;goBar(false);jump(n);navSync()});
 for(const t of ['pointerup','pointercancel','blur'])$('slider').addEventListener(t,()=>setTimeout(()=>{hidePeek();navSync()},0));
 
 /* the panel itself */
@@ -1091,7 +1101,7 @@ function navSync(full){
   const d=cur,pdf=!!d&&d.kind==='pdf';
   const newDoc=d!==navDoc;
   if(newDoc){
-    navDoc=d;full=true;findSeq++;clearTimeout(sT);hidePeek();$('sList').replaceChildren();$('sInfo').textContent='';$('sQ').value=d&&d.q||'';$('hits').replaceChildren();hitSeq++;
+    navDoc=d;full=true;findSeq++;clearTimeout(sT);goBar(false);$('sList').replaceChildren();$('sInfo').textContent='';$('sQ').value=d&&d.q||'';$('hits').replaceChildren();hitSeq++;
     for(const k of [...thumbs.keys()])if(!docs.some(x=>k.startsWith(x.id+':'))){thumbs.get(k).remove();thumbs.delete(k)}
   }
   const show=pOpen&&hasPanel(d);
@@ -1209,6 +1219,7 @@ function drawingPointer(e){
 }
 stage.addEventListener('pointerdown',e=>{
   if(popOpen){popOpen=false;drawToolbar()}
+  if(!$('goBar').hidden){goBar(false);return}
   if(pOpen&&cur&&!sideBySide.matches){setPanel(false);return}
   if(!cur||cur.kind==='docx'||e.target.closest('#docView'))return;
   if(penActive&&e.pointerType==='touch')return;
